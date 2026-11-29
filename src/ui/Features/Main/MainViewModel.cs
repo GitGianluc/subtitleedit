@@ -724,6 +724,8 @@ public partial class MainViewModel :
     public AudioVisualizer? AudioVisualizer { get; set; }
 
     VideoPlayerUndockedViewModel? _videoPlayerUndockedViewModel;
+    UndockMode _undockMode = UndockMode.None;
+    private bool IsVideoUndocked => UndockModeHelper.IsVideoUndocked(_undockMode);
     AudioVisualizerUndockedViewModel? _audioVisualizerUndockedViewModel;
     bool _foregroundBelongsToMainWindow;
     bool _undockedWindowPointerPressed;
@@ -1722,6 +1724,8 @@ public partial class MainViewModel :
                     vp.VideoPlayer.SetAudioTrack(savedAudioTrack.Id);
                     var _ = Task.Run(LoadAudioTrackMenuItems);
                 }
+
+                ApplyFrontCenterAudio();
             });
         }
     }
@@ -1793,6 +1797,40 @@ public partial class MainViewModel :
         }
 
         player.VideoPlayer.SetAudioTrack(audioTrack.Id);
+        ApplyFrontCenterAudio();
+    }
+
+    /// <summary>
+    /// "Use only front center channel for 5.1 audio" also for playback, like SE 4 (#17233):
+    /// mpv plays only the FC channel of the active audio track, and the players show "FC"
+    /// after the time code. Only for a track with a front center channel - 5.1 and up, as
+    /// "pan=mono|c0=FC" fails on stereo. Call whenever the video, the audio track or the
+    /// setting changes.
+    /// </summary>
+    private void ApplyFrontCenterAudio()
+    {
+        var on = Se.Settings.General.FfmpegUseCenterChannelOnly &&
+                 !string.IsNullOrEmpty(_videoFileName) &&
+                 _audioTrack?.Channels >= 6;
+        LibMpvDynamicPlayer.SessionFrontCenterAudioOnly = on;
+
+        foreach (var control in new[] { VideoPlayerControl, _fullScreenVideoPlayerControl, _videoPlayerUndockedViewModel?.VideoPlayerControl }.Distinct())
+        {
+            if (control == null)
+            {
+                continue;
+            }
+
+            if (control.VideoPlayer is LibMpvDynamicPlayer mpv)
+            {
+                mpv.ApplyFrontCenterAudio();
+                control.IsFrontCenterAudioOnly = on;
+            }
+            else
+            {
+                control.IsFrontCenterAudioOnly = false;
+            }
+        }
     }
 
     private void RefreshSubtitlePreview()
@@ -10611,6 +10649,7 @@ public partial class MainViewModel :
         // With a single audio track, toggling lands on the same track - don't reload the waveform.
         var trackChanged = track.FfIndex != (_audioTrack?.FfIndex ?? -1);
         _audioTrack = track;
+        ApplyFrontCenterAudio();
         var _ = Task.Run(LoadAudioTrackMenuItems);
 
         ShowStatus(string.Format(Se.Language.Main.AudioTrackIsNowX, track));
@@ -10646,6 +10685,7 @@ public partial class MainViewModel :
 
             vp.VideoPlayer.SetAudioTrack(audioTrack.Id);
             _audioTrack = audioTrack;
+            ApplyFrontCenterAudio();
             var _ = Task.Run(LoadAudioTrackMenuItems);
             ShowStatus(string.Format(Se.Language.Main.AudioTrackIsNowX, _audioTrack));
 
@@ -10844,6 +10884,38 @@ public partial class MainViewModel :
     [RelayCommand]
     private void VideoUndockControls()
     {
+        UndockControls(UndockMode.Both);
+    }
+
+    [RelayCommand]
+    private void VideoUndockVideoOnly()
+    {
+        UndockControls(UndockMode.VideoOnly);
+    }
+
+    [RelayCommand]
+    private void VideoUndockWaveformOnly()
+    {
+        UndockControls(UndockMode.WaveformOnly);
+    }
+
+    private static UndockMode GetSavedUndockMode()
+    {
+        return UndockModeHelper.FromSettings(true, Se.Settings.General.UndockMode);
+    }
+
+    /// <summary>
+    /// Moves the video player and/or the waveform into their own windows - both, or just one of
+    /// them with the other kept docked in the main window (#17218). Also re-run with the current
+    /// mode to rebuild the undocked windows after Settings/toolbar changes.
+    /// </summary>
+    private void UndockControls(UndockMode mode)
+    {
+        if (mode == UndockMode.None)
+        {
+            return;
+        }
+
         var vp = GetVideoPlayerControl();
         if (Window == null || vp == null)
         {
@@ -10860,7 +10932,13 @@ public partial class MainViewModel :
             // back once both windows exist.
             var windowToReactivate = GetActiveWindowOtherThanMainAndUndocked();
 
+            // Leaving a mode with the video undocked (a shortcut still works while the menu items
+            // are hidden): there is no docked player for the rebuild to carry over (#17218).
+            var wasVideoUndocked = IsVideoUndocked;
+            _undockMode = mode;
             AreVideoControlsUndocked = true;
+            var undockVideo = UndockModeHelper.IsVideoUndocked(mode);
+            var undockWaveform = UndockModeHelper.IsWaveformUndocked(mode);
 
             // Not vp.Position: this rebuild can land while the outgoing player is still
             // restoring its own position - Settings -> Apply rebuilds the undocked windows and
@@ -10872,9 +10950,13 @@ public partial class MainViewModel :
 
             // The undocked window below builds its own player, so this one is finished. Close()
             // alone stopped its timers but left the native player core alive for the rest of the
-            // session (issue #13048).
-            VideoPlayerControl?.CloseAndDisposePlayer();
-            VideoPlayerControl = null;
+            // session (issue #13048). With only the waveform undocked the docked player stays:
+            // the layout rebuild below carries it over (InitVideoPlayer.MakeLayoutVideoPlayer).
+            if (undockVideo)
+            {
+                VideoPlayerControl?.CloseAndDisposePlayer();
+                VideoPlayerControl = null;
+            }
 
             if (_videoPlayerUndockedViewModel != null)
             {
@@ -10890,28 +10972,41 @@ public partial class MainViewModel :
                 _audioVisualizerUndockedViewModel = null;
             }
 
-            _windowService.ShowIndependentWindow<VideoPlayerUndockedWindow, VideoPlayerUndockedViewModel>((window, vm) =>
+            if (undockVideo)
             {
-                _videoPlayerUndockedViewModel = vm;
-                vm.Initialize(_videoFileName ?? string.Empty, position, volume, this);
-                // Float above main while main (or this window) is active, but drop behind when
-                // SE loses focus to another app. Mirrors the Find/Replace helper from #11243.
-                // The two undocked windows are still independent in Alt+Tab — KeepTopmost… is
-                // just a Z-order knob, not an ownership change.
-                WindowService.KeepTopmostWhileOwnerActive(window, Window!, () => WindowService.IsUndockedTopmostSuspended);
-                WatchUndockedForegroundSteal(window);
-            });
+                _windowService.ShowIndependentWindow<VideoPlayerUndockedWindow, VideoPlayerUndockedViewModel>((window, vm) =>
+                {
+                    _videoPlayerUndockedViewModel = vm;
+                    vm.Initialize(_videoFileName ?? string.Empty, position, volume, this);
+                    // Float above main while main (or this window) is active, but drop behind when
+                    // SE loses focus to another app. Mirrors the Find/Replace helper from #11243.
+                    // The two undocked windows are still independent in Alt+Tab — KeepTopmost… is
+                    // just a Z-order knob, not an ownership change.
+                    WindowService.KeepTopmostWhileOwnerActive(window, Window!, () => WindowService.IsUndockedTopmostSuspended);
+                    WatchUndockedForegroundSteal(window);
+                });
+            }
 
-            _windowService.ShowIndependentWindow<AudioVisualizerUndockedWindow, AudioVisualizerUndockedViewModel>((window, vm) =>
+            if (undockWaveform)
             {
-                _audioVisualizerUndockedViewModel = vm;
-                vm.Initialize(AudioVisualizer, this);
-                ReloadAudioVisualizer();
-                WindowService.KeepTopmostWhileOwnerActive(window, Window!, () => WindowService.IsUndockedTopmostSuspended);
-                WatchUndockedForegroundSteal(window);
-            });
+                _windowService.ShowIndependentWindow<AudioVisualizerUndockedWindow, AudioVisualizerUndockedViewModel>((window, vm) =>
+                {
+                    _audioVisualizerUndockedViewModel = vm;
+                    vm.Initialize(AudioVisualizer, this);
+                    ReloadAudioVisualizer();
+                    WindowService.KeepTopmostWhileOwnerActive(window, Window!, () => WindowService.IsUndockedTopmostSuspended);
+                    WatchUndockedForegroundSteal(window);
+                });
+            }
 
-            InitLayout.MakeLayoutWithoutVideoKeepVideo(MainView!, this);
+            InitLayout.MakeLayoutForUndockMode(MainView!, this, mode);
+            if (!undockVideo && wasVideoUndocked && !string.IsNullOrEmpty(_videoFileName) && VideoPlayerControl != null)
+            {
+                // The undocked player was closed above, so the docked one the layout just built
+                // is empty - open the video in it where the undocked one was.
+                OpenVideoInRebuiltDockedPlayer(VideoPlayerControl, _videoFileName, position, volume);
+            }
+
             if (Se.Settings.Appearance.RightToLeft && Window != null)
             {
                 // The rebuilt layout starts left to right; re-apply the mode.
@@ -10931,6 +11026,23 @@ public partial class MainViewModel :
                     }
                 }, DispatcherPriority.Background);
             }
+        });
+    }
+
+    /// <summary>
+    /// Opens <paramref name="videoFileName"/> at <paramref name="position"/> in a docked player a
+    /// layout rebuild just made empty - the same steps InitVideoPlayer.MakeLayoutVideoPlayer takes
+    /// when it carries a video over from the player it replaces.
+    /// </summary>
+    private static void OpenVideoInRebuiltDockedPlayer(VideoPlayerControl control, string videoFileName, double position, double volume)
+    {
+        control.BeginPositionRestore(position);
+        Dispatcher.UIThread.Post(async () =>
+        {
+            await control.Open(videoFileName, position);
+            control.Volume = volume;
+            await control.WaitForPlayersReadyAsync();
+            await control.RestorePositionAsync(position);
         });
     }
 
@@ -11177,6 +11289,7 @@ public partial class MainViewModel :
     private void VideoRedockControls()
     {
         AreVideoControlsUndocked = false;
+        _undockMode = UndockMode.None;
         var videoFileName = _videoFileName ?? string.Empty;
 
         // Re-docking re-opens the video in the rebuilt layout's player, and VideoOpenFile clears
@@ -11197,6 +11310,12 @@ public partial class MainViewModel :
             _audioVisualizerUndockedViewModel.Window?.Close();
         }
 
+        _videoPlayerUndockedViewModel = null;
+        _audioVisualizerUndockedViewModel = null;
+
+        // With only the waveform undocked the docked player is still alive - dispose it, the
+        // rebuilt layout makes a fresh one (#13048, #17218).
+        VideoPlayerControl?.CloseAndDisposePlayer();
         VideoPlayerControl = null;
         SetLayout(Se.Settings.General.LayoutNumber);
 
@@ -15792,7 +15911,9 @@ public partial class MainViewModel :
     private bool _oldFfmpegUseCenterChannelOnly;
 
     [RelayCommand]
-    private async Task CommandShowSettings()
+    private Task CommandShowSettings() => ShowSettings();
+
+    private async Task ShowSettings(string searchText = "")
     {
         _oldGenerateSpectrogram = Se.Settings.Waveform.GenerateSpectrogram;
         _oldSpectrogramStyle = Se.Settings.Waveform.SpectrogramStyle;
@@ -15803,7 +15924,11 @@ public partial class MainViewModel :
         // Restore the remembered size/state before the window is shown - restoring it on Loaded
         // showed the window at its default size first and then visibly grew/maximized it.
         var viewModel = await ShowDialogAsync<SettingsWindow, SettingsViewModel>(
-    vm => { vm.Initialize(this); }, UiUtil.RestoreWindowPosition);
+            vm =>
+            {
+                vm.Initialize(this);
+                vm.InitialSearchText = searchText;
+            }, UiUtil.RestoreWindowPosition);
 
         if (!viewModel.OkPressed && !viewModel.SettingsImported)
         {
@@ -16100,6 +16225,7 @@ public partial class MainViewModel :
             if (centerChannelChanged)
             {
                 SettingsViewModel.DeleteWaveformAndSpectrogramFiles();
+                ApplyFrontCenterAudio();
             }
 
             if (!string.IsNullOrEmpty(_videoFileName))
@@ -16162,9 +16288,16 @@ public partial class MainViewModel :
         _errorBrush = new ImmutableSolidColorBrush(_errorColor);
         SubtitleTextInfoHelper.RefreshErrorBrush();
         RefreshGridColumnsFromSettings();
+        if (useSavedLayoutAndZoom)
+        {
+            // An import or a reset brought its own column widths - don't let the rebuild below
+            // carry the on-screen ones over them (#17217).
+            SubtitleGridColumnManager = null;
+        }
+
         if (AreVideoControlsUndocked)
         {
-            VideoUndockControls();
+            UndockControls(_undockMode);
         }
         else
         {
@@ -16298,7 +16431,7 @@ public partial class MainViewModel :
         {
             return _fullScreenVideoPlayerControl;
         }
-        else if (AreVideoControlsUndocked)
+        else if (IsVideoUndocked)
         {
             return _videoPlayerUndockedViewModel?.VideoPlayerControl;
         }
@@ -16927,7 +17060,7 @@ public partial class MainViewModel :
         // user dragged, which the fresh grids would otherwise reset (#16001).
         if (AreVideoControlsUndocked)
         {
-            VideoUndockControls();
+            UndockControls(_undockMode);
         }
         else
         {
@@ -20469,10 +20602,22 @@ public partial class MainViewModel :
             var keys = shortcut.Keys.Count > 0
                 ? string.Join("+", ShortcutManager.OrderKeys(shortcut.Keys).Select(ShortcutManager.GetKeyDisplayName))
                 : string.Empty;
-            items.Add(new CommandPaletteItem(shortcut.Name, displayName, ShortcutGroupUi.GetName(shortcut.Group), keys, shortcut.Action));
+            var aliases = shortcut.Name switch
+            {
+                nameof(ShowSpeechToTextWhisperCommand) => "transcribe transcription asr",
+                nameof(ShowVideoBurnInCommand) => "burn captions hardcode subtitles hardsub",
+                _ => null,
+            };
+            items.Add(new CommandPaletteItem(shortcut.Name, displayName, ShortcutGroupUi.GetName(shortcut.Group), keys, shortcut.Action, aliases));
         }
 
-        var viewModel = await ShowDialogAsync<CommandPaletteWindow, CommandPaletteViewModel>(vm => vm.Initialize(items));
+        var viewModel = await ShowDialogAsync<CommandPaletteWindow, CommandPaletteViewModel>(vm =>
+        {
+            var searchSettings = new CommandPaletteItem(
+                nameof(ShowSettings), Se.Language.Options.Settings.SearchSettingsDotDotDot,
+                string.Empty, string.Empty, new AsyncRelayCommand(() => ShowSettings(vm.SearchText.Trim())));
+            vm.Initialize(items, searchSettings);
+        });
         if (viewModel.SelectedCommand != null)
         {
             await ExecuteCommandAndWait(viewModel.SelectedCommand);
@@ -23398,7 +23543,7 @@ public partial class MainViewModel :
         // the Options/Settings close path.
         if (AreVideoControlsUndocked)
         {
-            VideoUndockControls();
+            UndockControls(_undockMode);
         }
         else
         {
@@ -24697,8 +24842,9 @@ public partial class MainViewModel :
             return;
         }
 
+        var languageCode = ReferenceEquals(textBox, EditTextBoxOriginal) ? GetOriginalLanguageCode() : GetDetectedLanguageCode();
         textBox.Text = TextBoxPasteNormalizer.ComposePasteAndAutoBreak(
-            textBox.Text ?? string.Empty, textBox.SelectionStart, textBox.SelectionEnd, clipboardText, GetDetectedLanguageCode());
+            textBox.Text ?? string.Empty, textBox.SelectionStart, textBox.SelectionEnd, clipboardText, languageCode);
         textBox.CaretIndex = textBox.Text.Length;
         _updateAudioVisualizer = true;
     }
@@ -28136,6 +28282,17 @@ public partial class MainViewModel :
         return _detectedLanguageCode ??= Subtitles.AutoDetectGoogleLanguageOrNull() ?? string.Empty;
     }
 
+    /// <summary>
+    /// Language of the original subtitle, for line breaks in the original text box - it is not
+    /// the translation's language (#17137). Falls back to the translation's when no original is loaded.
+    /// </summary>
+    internal string GetOriginalLanguageCode()
+    {
+        return _subtitleOriginal is { Paragraphs.Count: > 0 }
+            ? LanguageAutoDetect.AutoDetectGoogleLanguageOrNull(_subtitleOriginal) ?? string.Empty
+            : GetDetectedLanguageCode();
+    }
+
     private void AutoTrimWhiteSpaces()
     {
         if (Se.Settings.General.AutoTrimWhiteSpace)
@@ -30020,6 +30177,14 @@ public partial class MainViewModel :
                 Ebu.EbuUiHelper ??= new UiEbuSaveHelper();
             }
 
+            // The format combo holds its own Pac instance with no code page - write a PAC with
+            // the code page(s) it was opened with (a Greek PAC was saved as Latin, all "?").
+            if (binaryFormat.GetType() == typeof(Pac) && _subtitle.OriginalFormat is Pac loadedPac &&
+                loadedPac.GetType() == typeof(Pac) && loadedPac.CodePage >= 0)
+            {
+                binaryFormat = new Pac { CodePage = loadedPac.CodePage, SecondaryCodePage = loadedPac.LoadedSecondaryCodePage };
+            }
+
             using var ms = new MemoryStream();
             if (!binaryFormat.Save(fileName, ms, GetSaveSubtitle(), batchMode: true))
             {
@@ -30927,6 +31092,10 @@ public partial class MainViewModel :
 
             UiUtil.SaveWindowPosition(Window);
             Se.Settings.General.UndockVideoControls = Se.Settings.General.RememberPositionAndSize && AreVideoControlsUndocked;
+            if (AreVideoControlsUndocked)
+            {
+                Se.Settings.General.UndockMode = _undockMode.ToString();
+            }
             Se.Settings.Appearance.CurrentLayoutPositions = InitLayout.SaveLayoutPositions(ContentGrid.Children.FirstOrDefault() as Grid);
 
             if (_findViewModel != null)
@@ -30969,7 +31138,9 @@ public partial class MainViewModel :
                 // subtitle of a translation pair without rewriting an untouched main file.
                 if (!await HasChangesContinue())
                 {
-                    // Stay cancelled - window won't close
+                    // Stay cancelled - window won't close. A quit that asked for this close is
+                    // cancelled too, so on macOS closing the last window later keeps SE running.
+                    MainWindowFactory.QuitRequested = false;
                     return;
                 }
 
@@ -31049,7 +31220,7 @@ public partial class MainViewModel :
         {
             if (Se.Settings.General.UndockVideoControls)
             {
-                VideoUndockControls();
+                UndockControls(GetSavedUndockMode());
             }
 
             InitLayout.RestoreLayoutPositions(Se.Settings.Appearance.CurrentLayoutPositions, ContentGrid.Children.FirstOrDefault() as Grid);
@@ -31106,6 +31277,13 @@ public partial class MainViewModel :
 
     internal void MarkStartupLayoutReady() => _startupLayoutReady.TrySetResult();
 
+    /// <summary>
+    /// Set by the headless UI tests, which host the main view without libmpv: nothing answers the
+    /// startup "Download mpv?" box there, and the unanswered modal keeps pulling keyboard focus to
+    /// its default button, so focus-dependent tests (EditBoxActorTests) failed.
+    /// </summary>
+    internal static bool SuppressLibMpvDownloadPrompt;
+
     internal void OnLoaded()
     {
         StartBackgroundWork();
@@ -31116,7 +31294,7 @@ public partial class MainViewModel :
             Layout.InitNativeMacMenu.Sync(this);
         }
 
-        if (OperatingSystem.IsWindows() && string.IsNullOrEmpty(Se.Settings.General.LibMpvPath))
+        if (OperatingSystem.IsWindows() && string.IsNullOrEmpty(Se.Settings.General.LibMpvPath) && !SuppressLibMpvDownloadPrompt)
         {
             Dispatcher.UIThread.Post(async void () =>
             {
@@ -31208,8 +31386,11 @@ public partial class MainViewModel :
                         {
                             if (Se.Settings.General.UndockVideoControls)
                             {
-                                VideoUndockControls();
-                                skipLoadVideo = true;
+                                // The undocked video window opens the video itself; with only the
+                                // waveform undocked the docked player needs the normal open (#17218).
+                                var undockMode = GetSavedUndockMode();
+                                UndockControls(undockMode);
+                                skipLoadVideo = UndockModeHelper.IsVideoUndocked(undockMode);
                             }
 
                             InitLayout.RestoreLayoutPositions(Se.Settings.Appearance.CurrentLayoutPositions, ContentGrid.Children.FirstOrDefault() as Grid);
@@ -31241,7 +31422,7 @@ public partial class MainViewModel :
                         UiUtil.RestoreWindowPosition(Window);
                         if (Se.Settings.General.UndockVideoControls)
                         {
-                            VideoUndockControls();
+                            UndockControls(GetSavedUndockMode());
                         }
 
                         InitLayout.RestoreLayoutPositions(Se.Settings.Appearance.CurrentLayoutPositions, ContentGrid.Children.FirstOrDefault() as Grid);
@@ -31264,7 +31445,7 @@ public partial class MainViewModel :
                     UiUtil.RestoreWindowPosition(Window);
                     if (Se.Settings.General.UndockVideoControls)
                     {
-                        VideoUndockControls();
+                        UndockControls(GetSavedUndockMode());
                     }
 
                     InitLayout.RestoreLayoutPositions(Se.Settings.Appearance.CurrentLayoutPositions, ContentGrid.Children.FirstOrDefault() as Grid);
@@ -31449,6 +31630,7 @@ public partial class MainViewModel :
 
         _videoOpenTokenSource?.Cancel();
         _audioTrack = null;
+        ApplyFrontCenterAudio(); // off while loading - the new file may be stereo (#17233)
         ClearSubtitleEndPreview();
         await vp.Open(videoFileName, startPositionSeconds);
         _videoFileName = videoFileName;
@@ -31502,6 +31684,8 @@ public partial class MainViewModel :
                 _audioTrack = chosen;
             }
         }
+
+        ApplyFrontCenterAudio();
 
         if (vp.VideoPlayer != null && vp.VideoPlayer.Duration > 0)
         {
@@ -32129,14 +32313,33 @@ public partial class MainViewModel :
         _shortcutManager.ClearKeys();
     }
 
+    // How often, and how far apart, an empty track list is read again while the file is still
+    // loading - 20 x 500 ms on top of the 2.5 s ready wait of the open (#17217).
+    private const int AudioTrackReloadMaxAttempts = 20;
+    private const int AudioTrackReloadDelayMs = 500;
+
     private void LoadAudioTrackMenuItems()
     {
+        LoadAudioTrackMenuItems(0);
+    }
+
+    private void LoadAudioTrackMenuItems(int attempt)
+    {
+        var videoFileName = _videoFileName;
         try
         {
             var vp = GetVideoPlayerControl();
             if (vp?.VideoPlayer != null)
             {
                 var audioTracks = vp.VideoPlayer.GetAudioTracks();
+                if (audioTracks.Count == 0 && vp.VideoPlayer.Duration <= 0.001 && TryScheduleAudioTrackReload(videoFileName, attempt))
+                {
+                    // The player has not parsed the file yet - the open only waits 2.5 s for it,
+                    // and a slow first open (cold cache, large file, network drive) takes longer.
+                    // Hiding the picker now left it hidden for good, nothing read the list again (#17217).
+                    return;
+                }
+
                 if (audioTracks.Count == 0)
                 {
                     Dispatcher.UIThread.Post(() =>
@@ -32158,7 +32361,9 @@ public partial class MainViewModel :
                 var selectedTrack = audioTracks.FirstOrDefault(p => p.FfIndex == (_audioTrack?.FfIndex ?? -1));
                 if (selectedTrack == null)
                 {
-                    _audioTrack = audioTracks[0];
+                    // Follow the player's own choice (the container's default track, #13233),
+                    // like the open does when it gets the track list in time.
+                    _audioTrack = audioTracks.FirstOrDefault(p => p.IsSelected) ?? audioTracks[0];
                 }
 
                 Dispatcher.UIThread.Post(() =>
@@ -32233,9 +32438,37 @@ public partial class MainViewModel :
         }
         catch (Exception exception)
         {
+            // A layout rebuild can dispose the player this was reading - the new one is
+            // probably still loading, so try that one again before giving up (#17217).
+            if (TryScheduleAudioTrackReload(videoFileName, attempt))
+            {
+                return;
+            }
+
             Se.LogError(exception, "UpdateAudioTrackMenuItems failed");
             Dispatcher.UIThread.Post(() => { IsAudioTracksVisible = AudioTraksMenuItem.Items.Count > 1; });
         }
+    }
+
+    private bool TryScheduleAudioTrackReload(string? videoFileName, int attempt)
+    {
+        if (string.IsNullOrEmpty(videoFileName) || attempt >= AudioTrackReloadMaxAttempts)
+        {
+            return false;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(AudioTrackReloadDelayMs);
+
+            // Another video was opened (or the video closed) meanwhile - its own open reads its tracks.
+            if (videoFileName == _videoFileName)
+            {
+                LoadAudioTrackMenuItems(attempt + 1);
+            }
+        });
+
+        return true;
     }
 
     private void InitializeWaveformDisplayMode()
@@ -32770,6 +33003,7 @@ public partial class MainViewModel :
         FrameGridOffsetSeconds = 0;
         IsVideoLoaded = false;
         _mediaInfo = null;
+        ApplyFrontCenterAudio(); // _videoFileName is empty, so this turns it off (#17233)
 
         if (AudioVisualizer != null)
         {
@@ -37648,7 +37882,21 @@ public partial class MainViewModel :
         text = UiUtil.HideFileNames
             ? Se.Language.Title + " " + Se.Version
             : text + " - " + Se.Language.Title + " " + Se.Version;
-        if (_changeSubtitleHash != mainHash)
+        var isDirty = _changeSubtitleHash != mainHash;
+        if (OperatingSystem.IsMacOS())
+        {
+            // macOS shows unsaved changes as a dot in the close button instead of a "*", and the
+            // file's icon next to the title (Cmd-click for its folder, drag it to Finder or Mail).
+            UpdateMacDocumentWindow(isDirty || (ShowColumnOriginalText && _changeSubtitleHashOriginal != originalHash));
+
+            // With two files in the title (translation mode) the dot can't say which one is
+            // unsaved, so each changed file keeps its "*" there too; a single file has the dot only.
+            if (isDirty && ShowColumnOriginalText)
+            {
+                text = "*" + text;
+            }
+        }
+        else if (isDirty)
         {
             text = "*" + text;
         }
@@ -37672,6 +37920,37 @@ public partial class MainViewModel :
     private static readonly string CategoryTextBox = ShortcutCategory.TextBox.ToString();
 
     private string? _lastWindowTitle;
+    private bool? _lastMacDocumentEdited;
+    private string? _lastMacRepresentedFile;
+
+    private void UpdateMacDocumentWindow(bool edited)
+    {
+        if (Window == null)
+        {
+            return;
+        }
+
+        // Runs on the 400 ms title timer; only talk to AppKit when something changed.
+        if (_lastMacDocumentEdited != edited)
+        {
+            _lastMacDocumentEdited = edited;
+            MacDocumentWindow.SetDocumentEdited(Window, edited);
+        }
+
+        var file = UiUtil.HideFileNames ? string.Empty : _subtitleFileName ?? string.Empty;
+        if (!string.Equals(_lastMacRepresentedFile, file, StringComparison.Ordinal))
+        {
+            _lastMacRepresentedFile = file;
+            MacDocumentWindow.SetRepresentedFile(Window, file);
+
+            // A file just opened or saved under a new name also goes into macOS' own recent
+            // documents (right-click the app in the Dock), as in other Mac apps.
+            if (Se.Settings.File.ShowRecentFiles)
+            {
+                MacDocumentWindow.NoteRecentDocument(file);
+            }
+        }
+    }
 
     // Last state written to the waveform play/pause button icon; null until first write so
     // the first position-timer tick always sets an explicit icon.
@@ -38408,6 +38687,40 @@ public partial class MainViewModel :
         }
     }
 
+    /// <summary>
+    /// Whether a subtitle grid single-click action moves keyboard focus to the text box.
+    /// </summary>
+    internal static bool SingleClickFocusesTextBox(string? action)
+    {
+        return action == SubtitleSingleClickActionType.FocusTextBox.ToString() ||
+               action == SubtitleSingleClickActionType.GoToSubtitleAndPauseAndFocusTextBox.ToString() ||
+               action == SubtitleSingleClickActionType.GoToSubtitleAndPlayAndFocusTextBox.ToString();
+    }
+
+    /// <summary>
+    /// Focuses the text box with the caret after the last character, like a click at the end of
+    /// the text - the single-click "Focus text box" action (#17218).
+    /// </summary>
+    private void FocusEditTextBoxCaretAtEnd()
+    {
+        Dispatcher.UIThread.Post(async () =>
+        {
+            if (AudioVisualizer != null && AudioVisualizer.IsFocused)
+            {
+                AudioVisualizer.SkipNextPointerEntered = true;
+            }
+
+            ActivateWindow(Window);
+            EditTextBox.Focus();
+            await Task.Delay(10);
+            EditTextBox.Focus();
+
+            // Gaining focus can select or reposition text, so place the caret once it settled.
+            EditTextBox.ClearSelection();
+            EditTextBox.CaretIndex = EditTextBox.Text?.Length ?? 0;
+        });
+    }
+
     internal void OnSubtitleGridSingleTapped(object? sender)
     {
         if (sender is not TableView grid || grid.SelectedItem == null)
@@ -38417,14 +38730,27 @@ public partial class MainViewModel :
 
         if (grid.SelectedItem is SubtitleLineViewModel selectedItem)
         {
-            if (Se.Settings.General.SubtitleSingleClickAction == SubtitleSingleClickActionType.None.ToString())
+            var action = Se.Settings.General.SubtitleSingleClickAction;
+            if (action == SubtitleSingleClickActionType.None.ToString())
             {
+                return;
+            }
+
+            if (action == SubtitleSingleClickActionType.FocusTextBox.ToString())
+            {
+                FocusEditTextBoxCaretAtEnd();
                 return;
             }
 
             var vp = GetVideoPlayerControl();
             if (vp == null)
             {
+                // No video to seek - the "... and focus text box" actions still focus it (#17218).
+                if (SingleClickFocusesTextBox(action))
+                {
+                    FocusEditTextBox();
+                }
+
                 return;
             }
 

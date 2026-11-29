@@ -239,6 +239,8 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private ObservableCollection<string> _splitOddNumberOfLinesActions;
     [ObservableProperty] private string _selectedSplitOddNumberOfLinesAction;
     [ObservableProperty] private bool _splitAtVideoAndTextBoxPositionAllowEmptySecond;
+    [ObservableProperty] private ObservableCollection<string> _splitBehaviors;
+    [ObservableProperty] private string _selectedSplitBehavior;
     [ObservableProperty] private bool _ocrUseWordSplitList;
     [ObservableProperty] private bool _spellCheckRememberUseAlwaysList;
     [ObservableProperty] private bool _fixShortDisplayTimesAllowMoveStartTime;
@@ -465,6 +467,8 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private WindowsRenderingModeDisplay _selectedWindowsRenderingMode;
     [ObservableProperty] private ObservableCollection<SubtitleGridTextDisplayModeDisplay> _subtitleGridTextDisplayModes;
     [ObservableProperty] private SubtitleGridTextDisplayModeDisplay _selectedSubtitleGridTextDisplayMode;
+    [ObservableProperty] private ObservableCollection<SubtitleEditBoxPositionDisplay> _subtitleEditBoxPositions;
+    [ObservableProperty] private SubtitleEditBoxPositionDisplay _selectedSubtitleEditBoxPosition;
     [ObservableProperty] private Color _darkModeForegroundColor;
     [ObservableProperty] private Color _darkModeBackgroundColor;
     [ObservableProperty] private bool _useFocusedButtonBackgroundColor;
@@ -723,6 +727,7 @@ public partial class SettingsViewModel : ObservableObject
         SubtitleSingleClickActionTypes =
         [
             Se.Language.General.None,
+            Se.Language.Options.Settings.GridFocusTextBox,
             Se.Language.Options.Settings.GridGoToSubtitleOnlyWaveformOnly,
             Se.Language.Options.Settings.GridGoToSubtitleAndPause,
             Se.Language.Options.Settings.GridGoToSubtitleAndPlay,
@@ -787,6 +792,14 @@ public partial class SettingsViewModel : ObservableObject
         ];
         SelectedSplitOddNumberOfLinesAction = SplitOddNumberOfLinesActions[0];
 
+        SplitBehaviors =
+        [
+            Se.Language.Options.Settings.SplitBehaviorGapLeft,
+            Se.Language.Options.Settings.SplitBehaviorGapCenter,
+            Se.Language.Options.Settings.SplitBehaviorGapRight,
+        ];
+        SelectedSplitBehavior = SplitBehaviors[0];
+
         SpellCheckEngines = [Se.Language.Options.Settings.SpellCheckEngineHunSpelll];
         if (WordSpellCheck.IsWordInstalled())
         {
@@ -804,6 +817,8 @@ public partial class SettingsViewModel : ObservableObject
 
         SubtitleGridTextDisplayModes = new ObservableCollection<SubtitleGridTextDisplayModeDisplay>(SubtitleGridTextDisplayModeDisplay.GetAll());
         SelectedSubtitleGridTextDisplayMode = SubtitleGridTextDisplayModes[0];
+        SubtitleEditBoxPositions = new ObservableCollection<SubtitleEditBoxPositionDisplay>(SubtitleEditBoxPositionDisplay.GetAll());
+        SelectedSubtitleEditBoxPosition = SubtitleEditBoxPositions[0];
 
         ErrorColor = Color.FromArgb(50, 255, 0, 0);
         ColorTextTooWideFontName = "Arial";
@@ -1002,6 +1017,7 @@ public partial class SettingsViewModel : ObservableObject
         MergeAutoBreak = Se.Settings.Tools.MergeAutoBreak;
         SelectedSplitOddNumberOfLinesAction = MapFromSplitOddActionToLanguageCode(Se.Settings.Tools.SplitOddLinesAction);
         SplitAtVideoAndTextBoxPositionAllowEmptySecond = Se.Settings.Tools.SplitAtVideoAndTextBoxPositionAllowEmptySecond;
+        SelectedSplitBehavior = SplitBehaviors[(int)SplitManager.GetSplitBehavior()];
         SelectedSpellCheckEngine = MapFromSpellCheckEngine(Se.Settings.SpellCheck.SpellCheckProvider);
         OcrUseWordSplitList = Se.Settings.Ocr.UseWordSplitList;
         SpellCheckRememberUseAlwaysList = Se.Settings.Tools.SpellCheckRememberUseAlwaysList;
@@ -1066,6 +1082,7 @@ public partial class SettingsViewModel : ObservableObject
         SelectedGridLinesVisibility = GridLinesVisibilities.FirstOrDefault(p => p.Type.ToString() == appearance.GridLinesAppearance) ?? GridLinesVisibilities[0];
         SelectedWindowsRenderingMode = WindowsRenderingModes.FirstOrDefault(p => p.Mode.ToString() == appearance.WindowsRenderingMode) ?? WindowsRenderingModes[0];
         SelectedSubtitleGridTextDisplayMode = SubtitleGridTextDisplayModes.FirstOrDefault(p => p.Mode.ToString() == appearance.SubtitleGridTextDisplay) ?? SubtitleGridTextDisplayModes[0];
+        SelectedSubtitleEditBoxPosition = SubtitleEditBoxPositions.FirstOrDefault(p => p.Position.ToString() == appearance.SubtitleEditBoxPosition) ?? SubtitleEditBoxPositions[0];
         DarkModeBackgroundColor = appearance.DarkModeBackgroundColor.FromHexToColor();
         DarkModeForegroundColor = appearance.DarkModeForegroundColor.FromHexToColor();
         UseFocusedButtonBackgroundColor = appearance.UseFocusedButtonBackgroundColor;
@@ -1718,6 +1735,7 @@ public partial class SettingsViewModel : ObservableObject
         { SubtitleSingleClickActionType.GoToSubtitleAndSetVideoPosition.ToString(), Se.Language.Options.Settings.GridGoToSubtitleAndSetVideoPosition },
         { SubtitleSingleClickActionType.GoToSubtitleAndPauseAndFocusTextBox.ToString(), Se.Language.Options.Settings.GridGoToSubtitleAndPauseAndFocusTextBox },
         { SubtitleSingleClickActionType.GoToSubtitleAndPlayAndFocusTextBox.ToString(), Se.Language.Options.Settings.GridGoToSubtitleAndPlayAndFocusTextBox },
+        { SubtitleSingleClickActionType.FocusTextBox.ToString(), Se.Language.Options.Settings.GridFocusTextBox },
     };
 
     private static Dictionary<string, string> SingleClickTextToActionMap => ReverseTranslationMap(_singleClickActionToTextMap);
@@ -1934,6 +1952,8 @@ public partial class SettingsViewModel : ObservableObject
         Se.Settings.Tools.MergeAutoBreak = MergeAutoBreak;
         Se.Settings.Tools.SplitOddLinesAction = MapFromSplitOddActionTranslationToCode(SelectedSplitOddNumberOfLinesAction);
         Se.Settings.Tools.SplitAtVideoAndTextBoxPositionAllowEmptySecond = SplitAtVideoAndTextBoxPositionAllowEmptySecond;
+        var splitBehaviorIndex = SplitBehaviors.IndexOf(SelectedSplitBehavior);
+        Se.Settings.Tools.SplitBehavior = ((SplitBehaviorType)Math.Max(0, splitBehaviorIndex)).ToString();
         Se.Settings.SpellCheck.SpellCheckProvider = MapFromUISpellCheckEngineToCode(SelectedSpellCheckEngine);
         Se.Settings.Ocr.UseWordSplitList = OcrUseWordSplitList;
         Se.Settings.Tools.SpellCheckRememberUseAlwaysList = SpellCheckRememberUseAlwaysList;
@@ -2016,6 +2036,7 @@ public partial class SettingsViewModel : ObservableObject
         appearance.GridLinesAppearance = SelectedGridLinesVisibility.Type.ToString();
         appearance.WindowsRenderingMode = SelectedWindowsRenderingMode.Mode.ToString();
         appearance.SubtitleGridTextDisplay = SelectedSubtitleGridTextDisplayMode.Mode.ToString();
+        appearance.SubtitleEditBoxPosition = SelectedSubtitleEditBoxPosition.Position.ToString();
         appearance.ShowLayer = ShowAssaLayer;
         appearance.ShowActor = ShowActorBox;
         appearance.ShowHorizontalLineAboveToolbar = ShowHorizontalLineAboveToolbar;
@@ -3323,6 +3344,11 @@ public partial class SettingsViewModel : ObservableObject
         _mainViewModel?.ApplySettings(SettingsReplaced);
         SettingsReplaced = false;
 
+        // ApplySettings looks for a system FFmpeg when none is configured (an imported or reset
+        // settings file) and stores the path it finds. Take it into the field, or OK writes the
+        // empty field back over it - and that difference rebuilt the whole layout a second time.
+        FfmpegPath = Se.Settings.General.FfmpegPath;
+
         // Everything up to here is now applied, so this is the baseline the OK press must be
         // compared against - without it OK re-applies every change this Apply already made and
         // rebuilds the layout (and the video player) a second time (issue #14218).
@@ -3548,6 +3574,8 @@ public partial class SettingsViewModel : ObservableObject
 
         return e.KeyModifiers == KeyModifiers.Alt && e.Key is Key.Left or Key.Right;
     }
+
+    internal string InitialSearchText { get; set; } = string.Empty;
 
     internal void Initialize(MainViewModel mainViewModel)
     {

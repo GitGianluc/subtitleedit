@@ -489,6 +489,10 @@ namespace Nikse.SubtitleEdit.Controls.VideoPlayer
 
         public VideoPlayerControl(IVideoPlayer videoPlayerInstance)
         {
+            // A named region, so a screen reader user can jump to the player and hears where
+            // its buttons and sliders belong (#12087).
+            this.WithAccessibleGroup(Se.Language.General.VideoPlayer);
+
             // A right to left UI language sets the whole window to RightToLeft, which
             // mirrors every visual, including this video surface (the picture and any
             // overlay would render flipped). Pin the player to left to right so the
@@ -894,6 +898,11 @@ namespace Nikse.SubtitleEdit.Controls.VideoPlayer
         // Mouse wheel / trackpad scroll over the video seeks (default on)
         public bool WheelToSeek { get; set; } = true;
         public bool IsSmpteTimingEnabled { get; set; }
+
+        /// <summary>
+        /// Shows "FC" after the time code while only the front center audio channel plays (#17233).
+        /// </summary>
+        public bool IsFrontCenterAudioOnly { get; set; }
 
         private bool _surfaceLeftButtonDown;
 
@@ -1678,6 +1687,11 @@ namespace Nikse.SubtitleEdit.Controls.VideoPlayer
                 }
 
                 var postFix = IsSmpteTimingEnabled ? " (SMPTE)" : string.Empty;
+                if (IsFrontCenterAudioOnly)
+                {
+                    postFix += " FC";
+                }
+
                 double pos;
                 if (_isUserMovingPositionSlider)
                 {

@@ -45,6 +45,7 @@ public class SettingsPage : UserControl
     // The app theme the chrome brushes and the sections were built for. Attaching the page to
     // its window also raises ActualThemeVariantChanged (the default variant resolves to the
     // window's), which must not rebuild everything a second time on every open.
+    private string? _appliedFilter;
     private ThemeVariant? _builtThemeVariant = Application.Current?.ActualThemeVariant;
 
     public SettingsPage(SettingsViewModel vm)
@@ -55,6 +56,7 @@ public class SettingsPage : UserControl
 
         _searchBox = new TextBox
         {
+            Text = vm.InitialSearchText,
             PlaceholderText = Se.Language.Options.Settings.SearchSettingsDotDotDot,
             Margin = new Thickness(10, 12, 10, 8),
             HorizontalAlignment = HorizontalAlignment.Stretch,
@@ -159,10 +161,20 @@ public class SettingsPage : UserControl
         Content = grid;
         ApplyChromeBrushes();
 
-        UpdateVisibleSections(string.Empty);
+        UpdateVisibleSections(vm.InitialSearchText);
+        _searchBox.CaretIndex = vm.InitialSearchText.Length; // keep typing after the text from the command palette
 
         // Search updates immediately, without the category navigation fade.
-        _searchBox.TextChanged += (_, e) => UpdateVisibleSections(_searchBox.Text ?? string.Empty);
+        // Setting Text above raises TextChanged later - skip it when the filter is unchanged, so
+        // opening the window does not rebuild the sections it just built.
+        _searchBox.TextChanged += (_, e) =>
+        {
+            var filter = _searchBox.Text ?? string.Empty;
+            if (filter != _appliedFilter)
+            {
+                UpdateVisibleSections(filter);
+            }
+        };
         ActualThemeVariantChanged += (_, _) => Dispatcher.UIThread.Post(() =>
         {
             var themeVariant = Application.Current?.ActualThemeVariant;
@@ -277,6 +289,7 @@ public class SettingsPage : UserControl
     /// </summary>
     private void UpdateVisibleSections(string filter)
     {
+        _appliedFilter = filter;
         _contentPanel.Children.Clear();
         var showAllSections = !string.IsNullOrWhiteSpace(filter);
 
@@ -311,7 +324,14 @@ public class SettingsPage : UserControl
 
         foreach (var (section, button) in _menuButtons)
         {
-            button.Classes.Set(SettingsChrome.SelectedClass, section == highlighted);
+            var isSelected = section == highlighted;
+            button.Classes.Set(SettingsChrome.SelectedClass, isSelected);
+
+            // The highlight is visual only - tell screen readers which category is shown (#12087).
+            // NVDA reads the help text as the description, Narrator reads the item status.
+            var status = isSelected ? Se.Language.General.Selected : null;
+            AutomationProperties.SetItemStatus(button, status);
+            AutomationProperties.SetHelpText(button, status);
         }
     }
 
@@ -1060,6 +1080,16 @@ public class SettingsPage : UserControl
                 }
             }),
             MakeCheckboxSetting(Se.Language.Options.Settings.SplitAtVideoAndTextBoxPositionAllowEmptySecond, nameof(_vm.SplitAtVideoAndTextBoxPositionAllowEmptySecond)),
+            new SettingsItem(Se.Language.Options.Settings.SplitBehavior, () => new ComboBox
+            {
+                MinWidth = 200,
+                DataContext = _vm,
+                [!ItemsControl.ItemsSourceProperty] = new Binding(nameof(_vm.SplitBehaviors)),
+                [!SelectingItemsControl.SelectedItemProperty] = new Binding(nameof(_vm.SelectedSplitBehavior))
+                {
+                    Mode = BindingMode.TwoWay,
+                }
+            }),
             new SettingsItem(Se.Language.Options.Settings.SpellCheckEngine, () => new ComboBox
             {
                 MinWidth = 200,
@@ -1151,6 +1181,7 @@ public class SettingsPage : UserControl
             new SettingsItem(Se.Language.Options.Settings.SubtitleGridTextSingleLineSeparator,
                 () => UiUtil.MakeTextBox(150, _vm, nameof(_vm.SubtitleGridTextSingleLineSeparator))),
             new SettingsItem(Se.Language.Options.Settings.SubtitleGridTextDisplay, () => UiUtil.MakeComboBox(_vm.SubtitleGridTextDisplayModes, _vm, nameof(_vm.SelectedSubtitleGridTextDisplayMode))),
+            new SettingsItem(Se.Language.Options.Settings.SubtitleEditBoxPosition, () => UiUtil.MakeComboBox(_vm.SubtitleEditBoxPositions, _vm, nameof(_vm.SelectedSubtitleEditBoxPosition))),
             new SettingsItem(Se.Language.Options.Settings.SubtitleGridShowFormatting, () => UiUtil.MakeComboBox(_vm.SubtitleGridFormattings, _vm, nameof(_vm.SubtitleGridFormatting))),
             MakeCheckboxSetting(Se.Language.Options.Settings.SubtitleGridLiveSpellCheck, nameof(_vm.SubtitleGridLiveSpellCheck)),
             MakeCheckboxSetting(Se.Language.Options.Settings.SubtitleGridCenterText, nameof(_vm.SubtitleGridCenterText)),

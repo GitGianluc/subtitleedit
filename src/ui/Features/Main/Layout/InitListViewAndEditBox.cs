@@ -58,6 +58,11 @@ public static partial class InitListViewAndEditBox
     {
         mainPage.DataContext = vm;
 
+        // The widths were only stored on exit, so every rebuild (Options/OK, layout switch,
+        // re-dock) restored the widths of the last session and dropped the ones the user had
+        // dragged since (#17217). Carry the outgoing grid's widths over to the new one.
+        SaveSubtitleGridColumnWidths(vm.SubtitleGridColumnManager);
+
         // Unhook events from the old SubtitleGrid if it exists
         if (vm.SubtitleGrid != null)
         {
@@ -82,12 +87,28 @@ public static partial class InitListViewAndEditBox
 
         vm.SubtitleGridAlternatingRowBrush = null;
 
+        // A layout with its own (detached) text box keeps it where the layout puts it; the
+        // position setting only moves a text box docked with the grid.
+        var editBoxPosition = detachedEditBox ? SubtitleEditBoxPosition.Below : SubtitleEditBoxPositionDisplay.FromSettings();
+        var gridRowIndex = editBoxPosition == SubtitleEditBoxPosition.Above ? 1 : 0;
+        var editRowIndex = editBoxPosition == SubtitleEditBoxPosition.Above ? 0 : 1;
+
         var mainGrid = new Grid();
-        mainGrid.RowDefinitions.Add(new RowDefinition(GridLength.Star) { MinHeight = SubtitleGridMinimumHeight });
-        if (!detachedEditBox)
+        var subtitleGridRow = new RowDefinition(GridLength.Star) { MinHeight = SubtitleGridMinimumHeight };
+        if (detachedEditBox || editBoxPosition == SubtitleEditBoxPosition.Inline)
+        {
+            mainGrid.RowDefinitions.Add(subtitleGridRow);
+        }
+        else if (editBoxPosition == SubtitleEditBoxPosition.Above)
+        {
+            mainGrid.RowDefinitions.Add(MakeEditSectionRow(vm));
+            mainGrid.RowDefinitions.Add(subtitleGridRow);
+        }
+        else
         {
             // GridSplitter constrains the row definition, so include editGrid's outer
             // margin to preserve the text box's 92 px minimum at the drag limit.
+            mainGrid.RowDefinitions.Add(subtitleGridRow);
             mainGrid.RowDefinitions.Add(MakeEditSectionRow(vm));
         }
 
@@ -108,6 +129,9 @@ public static partial class InitListViewAndEditBox
         // startup focus target and that deactivation fallback, so it must be able to hold focus
         // even with no rows - like an empty list view on Windows.
         subtitleGrid.Focusable = true;
+
+        // Without a name a screen reader announced the main grid as a bare "list" (#12087).
+        AutomationProperties.SetName(subtitleGrid, Se.Language.General.Subtitles);
 
         subtitleGrid.Height = double.NaN;
         subtitleGrid.Margin = new Thickness(Se.Settings.Appearance.GridCompactMode ? 0 : 2);
@@ -798,7 +822,7 @@ public static partial class InitListViewAndEditBox
             Source = vm,
         };
 
-        Grid.SetRow(dropHost, 0);
+        Grid.SetRow(dropHost, gridRowIndex);
         mainGrid.Children.Add(dropHost);
 
         // Create a Flyout for the DataGrid
@@ -1670,6 +1694,9 @@ public static partial class InitListViewAndEditBox
             RowDefinitions = new RowDefinitions("*")
         };
 
+        // A named region for the current line's times, text and buttons (#12087).
+        editGrid.WithAccessibleGroup(Se.Language.General.EditSubtitle);
+
         // Left panel for time controls
         var timeControlsPanel = new StackPanel
         {
@@ -2323,9 +2350,16 @@ public static partial class InitListViewAndEditBox
         editGrid.Children.Add(textEditGrid);
 
         editSection = editGrid;
-        if (!detachedEditBox)
+        if (!detachedEditBox && editBoxPosition == SubtitleEditBoxPosition.Inline)
         {
-            Grid.SetRow(editGrid, 1);
+            // Inline editing (prototype): no docked edit section. The text box is lifted out of
+            // the (unparented) edit section and floated over the Text cell of the selected row.
+            textEditGrid.Children.Remove(textEditor);
+            AttachInlineTextEditor(vm, mainGrid, subtitleGrid, textEditor);
+        }
+        else if (!detachedEditBox)
+        {
+            Grid.SetRow(editGrid, editRowIndex);
             mainGrid.Children.Add(editGrid);
 
             // GridSplitter overlaying the boundary between the subtitle grid (row 0) and the
@@ -2335,17 +2369,21 @@ public static partial class InitListViewAndEditBox
             // VerticalAlignment.Top it resizes the row above (grid, Star) and its own row
             // (edit box, Auto -> becomes Pixel once the user drags). The negative top margin
             // centers the 4 px strip on the boundary.
+            // With the text box above the grid the splitter sits on the edit row's bottom edge.
+            var above = editBoxPosition == SubtitleEditBoxPosition.Above;
             var editBoxSplitter = new GridSplitter
             {
                 Height = UiUtil.SplitterWidthOrHeight,
                 HorizontalAlignment = HorizontalAlignment.Stretch,
-                VerticalAlignment = VerticalAlignment.Top,
-                Margin = new Thickness(0, -UiUtil.SplitterWidthOrHeight / 2.0, 0, 0)
+                VerticalAlignment = above ? VerticalAlignment.Bottom : VerticalAlignment.Top,
+                Margin = above
+                    ? new Thickness(0, 0, 0, -UiUtil.SplitterWidthOrHeight / 2.0)
+                    : new Thickness(0, -UiUtil.SplitterWidthOrHeight / 2.0, 0, 0)
             };
-            Grid.SetRow(editBoxSplitter, 1);
+            Grid.SetRow(editBoxSplitter, editRowIndex);
             mainGrid.Children.Add(editBoxSplitter);
 
-            TrackEditSectionMinimumHeight(mainGrid, textEditGrid);
+            TrackEditSectionMinimumHeight(mainGrid.RowDefinitions[editRowIndex], textEditGrid);
         }
 
 
@@ -2383,7 +2421,7 @@ public static partial class InitListViewAndEditBox
         hostGrid.Children.Add(editBoxSplitter);
 
         var textEditGrid = editSection.Children.OfType<Grid>().First(g => g.Name == "SubtitleTextEditGrid");
-        TrackEditSectionMinimumHeight(hostGrid, textEditGrid);
+        TrackEditSectionMinimumHeight(hostGrid.RowDefinitions[1], textEditGrid);
     }
 
     // Background for a grid cell tinted with the error color. The row's IsSelected goes along
@@ -2569,7 +2607,7 @@ public static partial class InitListViewAndEditBox
     {
         vm.EditTextBox.ContentControl.RemoveControlFromParent();
 
-        var textBox = MakeSubtitleTextBox(vm);
+        var textBox = MakeSubtitleTextBox(vm.GetDetectedLanguageCode);
         textBox[!TextBox.TextProperty] = new Binding(nameof(vm.SelectedSubtitle) + "." + nameof(SubtitleLineViewModel.Text))
         {
             Mode = BindingMode.TwoWay
@@ -2918,7 +2956,7 @@ public static partial class InitListViewAndEditBox
     /// than its DesiredSize, which is clamped to the space the row offered.
     /// </para>
     /// </summary>
-    private static void TrackEditSectionMinimumHeight(Grid mainGrid, Grid textEditGrid)
+    private static void TrackEditSectionMinimumHeight(RowDefinition row, Grid textEditGrid)
     {
         var timeControlsPanel = (textEditGrid.Parent as Grid)?.Children
             .OfType<StackPanel>()
@@ -2945,8 +2983,6 @@ public static partial class InitListViewAndEditBox
             {
                 needed = timeControlsNeeded;
             }
-
-            var row = mainGrid.RowDefinitions[1];
 
             // Only react to a real change - assigning MinHeight re-triggers layout, so an
             // unconditional write here would spin.
@@ -2996,7 +3032,7 @@ public static partial class InitListViewAndEditBox
         return bottom + timeControlsPanel.Margin.Top + timeControlsPanel.Margin.Bottom + EditGridMargin * 2;
     }
 
-    private static TextBox MakeSubtitleTextBox(MainViewModel vm)
+    private static TextBox MakeSubtitleTextBox(Func<string> getLanguageCode)
     {
         var appearance = Se.Settings.Appearance;
 
@@ -3022,7 +3058,7 @@ public static partial class InitListViewAndEditBox
         // Pasted text goes straight into the paragraph via the two-way binding, so its line
         // breaks must be SE's own - see TextBoxPasteNormalizer (#13591). Text wrapped by its
         // source (a PDF) is joined and auto-broken again (#17137).
-        TextBoxPasteNormalizer.NormalizeLineBreaksOnPaste(textBox, vm.GetDetectedLanguageCode);
+        TextBoxPasteNormalizer.NormalizeLineBreaksOnPaste(textBox, getLanguageCode);
 
         // Drag a selection out of one edit box and drop it into the other, or move it within
         // the same box - as SE4's edit boxes allowed (#14534).
@@ -3047,7 +3083,8 @@ public static partial class InitListViewAndEditBox
 
     private static Avalonia.Controls.Control MakeTextBoxOriginal(MainViewModel vm)
     {
-        var textBox = MakeSubtitleTextBox(vm);
+        // The original is in its own language - auto-break pasted text with that one (#17137).
+        var textBox = MakeSubtitleTextBox(vm.GetOriginalLanguageCode);
         textBox[!TextBox.TextProperty] = new Binding(nameof(vm.SelectedSubtitle) + "." + nameof(SubtitleLineViewModel.OriginalText))
         {
             Mode = BindingMode.TwoWay
