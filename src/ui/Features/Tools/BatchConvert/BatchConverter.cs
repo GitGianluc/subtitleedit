@@ -23,6 +23,7 @@ using Nikse.SubtitleEdit.UiLogic.AdjustDuration;
 using Nikse.SubtitleEdit.UiLogic.BatchConvert;
 using Nikse.SubtitleEdit.Features.Tools.ChangeCasing;
 using Nikse.SubtitleEdit.Features.Tools.ConvertActors;
+using Nikse.SubtitleEdit.Features.Tools.FixCommonErrors;
 using Nikse.SubtitleEdit.Features.Tools.MergeContinuationLines;
 using Nikse.SubtitleEdit.Features.Tools.MergeSubtitlesWithSameTimeCodes;
 using Nikse.SubtitleEdit.Features.Tools.MergeTwoSubtitles;
@@ -3692,17 +3693,41 @@ public class BatchConverter : IBatchConverter, IFixCallbacks
             _namesListLanguage = Language;
         }
 
-        foreach (var fix in _config.FixCommonErrors.Profile.FixRules)
+        Se.ApplyContinuationStyleToLibSe();
+
+        // Same line break normalization as the Fix common errors window - the rules split and
+        // join lines on Environment.NewLine.
+        foreach (var paragraph in subtitle.Paragraphs)
         {
-            if (fix.IsSelected)
+            paragraph.Text = string.Join(Environment.NewLine, paragraph.Text.SplitToLines());
+        }
+
+        var rules = _config.FixCommonErrors.Profile.FixRules
+            .Where(fix => fix.IsSelected && FixCommonErrorsViewModel.IsRuleApplicable(fix, Language))
+            .ToList();
+
+        // One fix can make another rule applicable (e.g. a fixed period makes the next letter need
+        // uppercase), so run the rules again while they still change something - like SE4, at most
+        // three passes, as some rules can undo each other and never settle (#17372).
+        for (var pass = 0; pass < FixCommonErrorsMaxPasses; pass++)
+        {
+            _fixCommonErrorsFixCount = 0;
+            foreach (var fix in rules)
             {
-                var fixCommonError = fix.GetFixCommonErrorFunction();
-                fixCommonError.Fix(subtitle, this);
+                fix.GetFixCommonErrorFunction().Fix(subtitle, this);
+            }
+
+            if (_fixCommonErrorsFixCount == 0)
+            {
+                break;
             }
         }
 
         return subtitle;
     }
+
+    private const int FixCommonErrorsMaxPasses = 3;
+    private int _fixCommonErrorsFixCount;
 
     private Subtitle RemoveLineBreaks(Subtitle subtitle)
     {
@@ -4677,10 +4702,12 @@ public class BatchConverter : IBatchConverter, IFixCallbacks
 
     public void AddFixToListView(Paragraph p, string action, string before, string after)
     {
+        _fixCommonErrorsFixCount++;
     }
 
     public void AddFixToListView(Paragraph p, string action, string before, string after, bool isChecked)
     {
+        _fixCommonErrorsFixCount++;
     }
 
     public void LogStatus(string sender, string message)
