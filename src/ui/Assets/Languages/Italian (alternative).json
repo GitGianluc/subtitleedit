@@ -1,6 +1,6 @@
 ﻿{
   "title": "Subtitle Edit",
-  "version": "v5.5.0-rc1",
+  "version": "v5.5.0-rc2",
   "translatedBy": "GitGianluc",
   "cultureName": "it-IT",
   "general": {
@@ -1280,7 +1280,7 @@
     "dubbingMenuDeleteDub": "Elimina battuta doppiata",
     "dubbingMenuPlayDub": "Riproduci battuta doppiata",
     "dubbingMenuPlayOriginal": "Riproduci originale",
-    "dubbingMenuRemoveApproval": "Ritira approvazione",
+    "dubbingMenuRemoveApproval": "Revoca approvazione",
     "dubbingMenuVoiceXLines": "Genera audio per le battute selezionate ({0})…",
     "dubbingNoVoice": "Nessuna voce ancora selezionata",
     "dubbingPickVoiceHint": "La voce per le battute senza un interprete. Potrai assegnare una voce dedicata a ciascun parlante nel passaggio successivo ed entrambe le scelte verranno memorizzate per la prossima volta.",
@@ -1301,7 +1301,7 @@
     "dubbingTitle": "Doppiaggio",
     "dubbingTooLongX": "La battuta generata tramite sintesi vocale supera di {0} s l’inizio della riga successiva",
     "dubbingVoiceDotDotDot": "Voce…",
-    "dubbingVoiceNewAndChanged": "Genera l’audio per nuove e modificate",
+    "dubbingVoiceNewAndChanged": "Genera audio per le battute nuove e modificate",
     "dubbingVoicingLineXOfYZ": "Generazione dell’audio per la battuta {0} di {1} in corso – #{2}, {3} s",
     "recordSpeechHint": "Registra voce dal microfono nel riquadro di testo (fai di nuovo clic per interrompere)",
     "recordingSpeechClickToStop": "Registrazione in corso… fai di nuovo clic sul pulsante del microfono per interrompere",
@@ -1976,7 +1976,8 @@
       "selectionNew": "Nuova selezione",
       "selectionAdd": "Aggiungi alla selezione",
       "selectionSubtract": "Sottrai dalla selezione",
-      "selectionIntersect": "Interseca con la selezione"
+      "selectionIntersect": "Interseca con la selezione",
+      "matchingLinesX": "Righe con una corrispondenza: {0}"
     },
     "multipleReplace": {
       "editRule": "Modifica regola",
@@ -2006,7 +2007,14 @@
       "newestFirst": "Più recenti in cima",
       "filterRules": "Filtra regole…",
       "rulesInX": "Regole in ‘{0}’",
-      "enterAddsRuleToCategory": "Il tasto Invio aggiunge la regola in fondo all’elenco interno alla categoria"
+      "enterAddsRuleToCategory": "Il tasto Invio aggiunge la regola in fondo all’elenco interno alla categoria",
+      "mergeInto": "Unisci con",
+      "mergeXIntoYConfirm": "Vuoi spostare tutte le regole da “{0}” a “{1}” ed eliminare “{0}”? Le regole già presenti in “{1}” verranno ignorate.",
+      "mergedXRulesSkippedY": "{0:#,##0} regole unite, {1:#,##0} regole duplicate ignorate",
+      "removeDuplicateRules": "Rimuovi regole duplicate",
+      "noDuplicateRulesFound": "Non sono state trovate regole duplicate",
+      "xDuplicateRulesRemoved": "{0:#,##0} regole duplicate rimosse",
+      "importedXAddedYMergedZSkipped": "{0:#,##0} categorie aggiunte, {1:#,##0} unite a categorie esistenti, {2:#,##0} regole duplicate ignorate"
     },
     "find": {
       "searchTextWatermark": "Cerca testo…",
@@ -2854,6 +2862,7 @@
       "bitRate": "Bitrate",
       "totalBitRateX": "Bitrate totale: {0}",
       "sampleRate": "Frequenza di campionamento",
+      "audioTrack": "Traccia audio",
       "tune": "Ottimizzazione",
       "pixelFormat": "Formato pixel",
       "crf": "CRF",
@@ -4279,6 +4288,7 @@
       "textSelectionOpacity": "Opacità per testo selezionato (%)",
       "waveformToolbarItems": "Elementi barra degli strumenti della forma d’onda",
       "matchIconColorToTheme": "Uniforma il colore delle icone al colore di primo piano del tema",
+      "animateEmptyVideoBackdrop": "Anima lo sfondo del video vuoto",
       "subtitlePreviewProperties": "Proprietà anteprima sottotitoli",
       "usePositionFromSubtitleFile": "Eredita posizione dal file dei sottotitoli (TTML/PAC/EBU STL)",
       "marginIsPartOfSubtitleArea": "Il margine fa parte dell’area dei sottotitoli",
