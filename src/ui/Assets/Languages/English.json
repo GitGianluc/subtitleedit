@@ -1,6 +1,6 @@
 ﻿{
   "title": "Subtitle Edit",
-  "version": "v5.5.0-rc1",
+  "version": "v5.5.0-rc2",
   "translatedBy": "",
   "cultureName": "en-US",
   "general": {
@@ -156,8 +156,8 @@
     "searchItemNotFoundContinueFromTop": "The search item was not found.\nWould you like to start from the top of the document and search one more time?",
     "searchItemNotFoundContinueFromBottom": "The search item was not found.\nWould you like to start from the end of the document and search one more time?",
     "continueReplaceTitle": "Continue replace?",
-    "replaceNotFoundContinueFromTop": "The search item was not found.\nWould you like to start from the top of the document and continue search and replace?",
-    "replacedXContinueFromTop": "The search item was replaced {0} time(s).\nWould you like to start from the top of the document and continue search and replace?",
+    "replaceNotFoundContinueFromTop": "The search item was not found from the current line to the end.\nWould you like to start from the top of the document and continue search and replace?",
+    "replacedXContinueFromTop": "The search item was replaced {0} time(s) from the current line to the end.\nWould you like to start from the top of the document and continue search and replace?",
     "conversionCancelledByUser": "Conversion cancelled by user",
     "convert": "Convert",
     "converted": "Converted",
@@ -1976,7 +1976,8 @@
       "selectionNew": "New selection",
       "selectionAdd": "Add to selection",
       "selectionSubtract": "Subtract from selection",
-      "selectionIntersect": "Intersect with selection"
+      "selectionIntersect": "Intersect with selection",
+      "matchingLinesX": "Matching lines: {0}"
     },
     "multipleReplace": {
       "editRule": "Edit rule",
@@ -2006,7 +2007,14 @@
       "newestFirst": "Newest first",
       "filterRules": "Filter rules...",
       "rulesInX": "Rules in \"{0}\"",
-      "enterAddsRuleToCategory": "Enter adds the rule to the end of the category"
+      "enterAddsRuleToCategory": "Enter adds the rule to the end of the category",
+      "mergeInto": "Merge into",
+      "mergeXIntoYConfirm": "Move all rules from \"{0}\" to \"{1}\" and delete \"{0}\"? Rules \"{1}\" already has are skipped.",
+      "mergedXRulesSkippedY": "{0:#,##0} rules merged, {1:#,##0} duplicate rules skipped",
+      "removeDuplicateRules": "Remove duplicate rules",
+      "noDuplicateRulesFound": "No duplicate rules found",
+      "xDuplicateRulesRemoved": "{0:#,##0} duplicate rules removed",
+      "importedXAddedYMergedZSkipped": "{0:#,##0} categories added, {1:#,##0} merged into existing categories, {2:#,##0} duplicate rules skipped"
     },
     "find": {
       "searchTextWatermark": "Search text...",
@@ -2854,6 +2862,7 @@
       "bitRate": "Bit rate",
       "totalBitRateX": "Total bit rate: {0}",
       "sampleRate": "Sample rate",
+      "audioTrack": "Audio track",
       "tune": "Tune",
       "pixelFormat": "Pixel format",
       "crf": "CRF",
@@ -4279,6 +4288,7 @@
       "textSelectionOpacity": "Text selection opacity (%)",
       "waveformToolbarItems": "Waveform toolbar items",
       "matchIconColorToTheme": "Match icon color to theme foreground color",
+      "animateEmptyVideoBackdrop": "Animate empty video backdrop",
       "subtitlePreviewProperties": "Subtitle preview properties",
       "usePositionFromSubtitleFile": "Use position from subtitle file (TTML/PAC/EBU STL)",
       "marginIsPartOfSubtitleArea": "Margin is part of the subtitle area",

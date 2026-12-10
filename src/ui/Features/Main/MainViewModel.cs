@@ -1127,7 +1127,7 @@ public partial class MainViewModel :
         MenuPlugins = new MenuItem();
         // Custom interaction handler so Alt+letter access keys open the Menu itself (Opened
         // fires, undocked topmost drops) and not just the item's drop-down popup (#13361).
-        Menu = new Menu(new MainMenuInteractionHandler());
+        Menu = new Menu(new MainMenuInteractionHandler()) { Classes = { UiTheme.MainMenuClassName } };
         PanelSingleLineLengths = new StackPanel();
         MenuItemMergeAsDialog = new MenuItem();
         MenuItemExtendToLineBefore = new MenuItem();
@@ -11048,8 +11048,10 @@ public partial class MainViewModel :
     /// Moves the video player and/or the waveform into their own windows - both, or just one of
     /// them with the other kept docked in the main window (#17218). Also re-run with the current
     /// mode to rebuild the undocked windows after Settings/toolbar changes.
+    /// <paramref name="openVideoInUndockedWindow"/> false leaves a new undocked video window
+    /// empty, for a caller that opens the video itself through VideoOpenFile.
     /// </summary>
-    private void UndockControls(UndockMode mode)
+    private void UndockControls(UndockMode mode, bool openVideoInUndockedWindow = true)
     {
         if (mode == UndockMode.None)
         {
@@ -11116,7 +11118,7 @@ public partial class MainViewModel :
                 _windowService.ShowIndependentWindow<VideoPlayerUndockedWindow, VideoPlayerUndockedViewModel>((window, vm) =>
                 {
                     _videoPlayerUndockedViewModel = vm;
-                    vm.Initialize(_videoFileName ?? string.Empty, position, volume, this);
+                    vm.Initialize(openVideoInUndockedWindow ? _videoFileName ?? string.Empty : string.Empty, position, volume, this);
                     // Float above main while main (or this window) is active, but drop behind when
                     // SE loses focus to another app. Mirrors the Find/Replace helper from #11243.
                     // The two undocked windows are still independent in Alt+Tab — KeepTopmost… is
@@ -12920,16 +12922,30 @@ public partial class MainViewModel :
     private void SetVideoOffset(long newOffsetMs, bool keepTimeCodes)
     {
         var delta = TimeSpan.FromMilliseconds(newOffsetMs - Se.Settings.General.CurrentVideoOffsetInMs);
-        Se.Settings.General.CurrentVideoOffsetInMs = newOffsetMs;
-
-        if (keepTimeCodes && delta != TimeSpan.Zero)
+        if (delta == TimeSpan.Zero)
         {
-            foreach (var s in Subtitles)
-            {
-                s.StartTime -= delta;
-                s.EndTime -= delta;
-            }
+            return;
         }
+
+        // The offset change is recorded as its own undo step, with change detection off while
+        // the rows move. Otherwise the next detection tick saw every row as re-timed and, in
+        // frame mode, snapped them all to frames - and a "relative to current video position"
+        // offset is almost never a whole number of frames, so the saved time codes moved and
+        // the file showed as modified even with "Keep existing time codes" on (#17552).
+        RunWithoutChangeDetection(() =>
+        {
+            Se.Settings.General.CurrentVideoOffsetInMs = newOffsetMs;
+
+            if (keepTimeCodes)
+            {
+                foreach (var s in Subtitles)
+                {
+                    s.SetTimes(s.StartTime - delta, s.EndTime - delta);
+                }
+            }
+        });
+
+        _undoRedoManager.Do(MakeUndoRedoObject(Se.Language.General.SetVideoOffset));
 
         if (IsSubtitleSecondaryVisible)
         {
@@ -16259,7 +16275,7 @@ public partial class MainViewModel :
         var videoPlayer = GetVideoPlayerControl();
         if (videoPlayer != null)
         {
-            videoPlayer.EmptyBackground = UiTheme.GetThemeArt(UiTheme.VideoBackgroundFileName);
+            videoPlayer.RefreshThemeBackdrop();
         }
     }
 
@@ -16323,7 +16339,7 @@ public partial class MainViewModel :
         var videoPlayer = GetVideoPlayerControl();
         if (videoPlayer != null)
         {
-            videoPlayer.EmptyBackground = UiTheme.GetThemeArt(UiTheme.VideoBackgroundFileName);
+            videoPlayer.RefreshThemeBackdrop();
         }
 
         ShowStatus($"{Se.Language.General.Theme}: {SettingsViewModel.MapThemeToTranslation(Se.Settings.Appearance.Theme)}");
@@ -17994,6 +18010,15 @@ public partial class MainViewModel :
             : DialogType.DashBothLinesWithSpace;
         var dialogHelper = new DialogSplitMerge { DialogStyle = dialogStyle, SkipLineEndingCheck = true };
 
+        // Remember where the caret is in the focused edit box, so it can stay on the
+        // same character once the dash prefixes are added or removed (#17551).
+        var caretBox = textFocused && doText
+            ? EditTextBox
+            : originalFocused && doOriginal ? EditTextBoxOriginal : null;
+        var caretOldText = caretBox?.Text ?? string.Empty;
+        var caretSelectionStart = caretBox?.SelectionStart ?? 0;
+        var caretSelectionEnd = caretBox?.SelectionEnd ?? 0;
+
         // Each column decides its own direction (from the first selected line
         // with text): if any of its lines already start with a dash, toggle OFF
         // for every selected line; else toggle ON. Deciding once per column keeps
@@ -18026,7 +18051,92 @@ public partial class MainViewModel :
             }
         }
 
+        if (caretBox != null && SelectedSubtitle is { } current && selectedItems.Contains(current))
+        {
+            var newText = (ReferenceEquals(caretBox, EditTextBoxOriginal) ? current.OriginalText : current.Text) ?? string.Empty;
+            if (newText != caretOldText)
+            {
+                // The box follows the row through its binding, but the caret must be
+                // measured against the new text, so make sure the box shows it first.
+                if (caretBox.Text != newText)
+                {
+                    caretBox.Text = newText;
+                }
+
+                var newStart = MapCaretAfterDialogDashToggle(caretOldText, newText, caretSelectionStart);
+                if (caretSelectionStart == caretSelectionEnd)
+                {
+                    caretBox.CaretIndex = newStart;
+                }
+                else
+                {
+                    caretBox.SelectionStart = newStart;
+                    caretBox.SelectionEnd = MapCaretAfterDialogDashToggle(caretOldText, newText, caretSelectionEnd);
+                }
+            }
+        }
+
         _updateAudioVisualizer = true;
+    }
+
+    /// <summary>
+    /// Maps a caret position from <paramref name="oldText"/> to <paramref name="newText"/> after
+    /// dialog dashes were toggled. Toggling only changes the start of each line, so the caret keeps
+    /// its line and its distance from the end of that line; a caret that was inside the old dash
+    /// prefix lands at the start of the new line's text.
+    /// </summary>
+    internal static int MapCaretAfterDialogDashToggle(string oldText, string newText, int caret)
+    {
+        oldText ??= string.Empty;
+        newText ??= string.Empty;
+        caret = Math.Clamp(caret, 0, oldText.Length);
+
+        var oldLines = GetLineRanges(oldText);
+        var newLines = GetLineRanges(newText);
+        if (oldLines.Count != newLines.Count)
+        {
+            return Math.Min(caret, newText.Length);
+        }
+
+        var lineIndex = 0;
+        while (lineIndex < oldLines.Count - 1 && caret > oldLines[lineIndex].End)
+        {
+            lineIndex++;
+        }
+
+        var (oldStart, oldEnd) = oldLines[lineIndex];
+        var distanceFromEnd = oldEnd - Math.Clamp(caret, oldStart, oldEnd);
+        var (newStart, newEnd) = newLines[lineIndex];
+        var newCaret = Math.Max(newEnd - distanceFromEnd, newStart);
+
+        var contentStart = newStart;
+        while (contentStart < newEnd && (newText[contentStart] == ' ' || IsDialogDash(newText[contentStart])))
+        {
+            contentStart++;
+        }
+
+        return Math.Max(newCaret, contentStart);
+    }
+
+    private static bool IsDialogDash(char c) => c == '-' || c == '‐' || c == '–' || c == '—';
+
+    /// <summary>Start and end (exclusive, before any line break) of each line in <paramref name="text"/>.</summary>
+    private static List<(int Start, int End)> GetLineRanges(string text)
+    {
+        var ranges = new List<(int Start, int End)>();
+        var start = 0;
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (text[i] == '\n')
+            {
+                var end = i > start && text[i - 1] == '\r' ? i - 1 : i;
+                ranges.Add((start, end));
+                start = i + 1;
+            }
+        }
+
+        ranges.Add((start, text.Length));
+        return ranges;
     }
 
     private static bool HasStartDash(IEnumerable<string?> texts)
@@ -18092,7 +18202,7 @@ public partial class MainViewModel :
     private static string StripLeadingDashes(string s)
     {
         s = s.TrimStart();
-        while (s.Length > 0 && (s[0] == '-' || s[0] == '‐' || s[0] == '–' || s[0] == '—'))
+        while (s.Length > 0 && IsDialogDash(s[0]))
         {
             s = s.Substring(1).TrimStart();
         }
@@ -31753,11 +31863,21 @@ public partial class MainViewModel :
                         {
                             if (Se.Settings.General.UndockVideoControls)
                             {
-                                // The undocked video window opens the video itself; with only the
-                                // waveform undocked the docked player needs the normal open (#17218).
+                                // Let SubtitleOpen open the video the normal way, also when the video
+                                // is undocked: VideoOpenFile is what loads the waveform, spectrogram
+                                // and audio track. Leaving that to the undocked window's own open
+                                // started with an empty waveform until docked and undocked again.
+                                // Only with AutoOpen off (SubtitleOpen opens no video) does the
+                                // undocked window still open the video itself, as before.
                                 var undockMode = GetSavedUndockMode();
-                                UndockControls(undockMode);
-                                skipLoadVideo = UndockModeHelper.IsVideoUndocked(undockMode);
+                                var selfOpenUndocked = UndockModeHelper.IsVideoUndocked(undockMode) && !Se.Settings.Video.AutoOpen;
+                                UndockControls(undockMode, openVideoInUndockedWindow: selfOpenUndocked);
+                                skipLoadVideo = selfOpenUndocked;
+
+                                // UndockControls builds the windows in a dispatcher post; let it run
+                                // first, or VideoOpenFile could still find the docked player that
+                                // post is about to dispose.
+                                await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
                             }
 
                             InitLayout.RestoreLayoutPositions(Se.Settings.Appearance.CurrentLayoutPositions, ContentGrid.Children.FirstOrDefault() as Grid);
@@ -38243,18 +38363,13 @@ public partial class MainViewModel :
         var isDirty = _changeSubtitleHash != mainHash;
         if (OperatingSystem.IsMacOS())
         {
-            // macOS shows unsaved changes as a dot in the close button instead of a "*", and the
-            // file's icon next to the title (Cmd-click for its folder, drag it to Finder or Mail).
+            // macOS marks unsaved changes with a dot in the close button and shows the file's icon
+            // next to the title (Cmd-click for its folder, drag it to Finder or Mail). The dot is
+            // easy to miss, so the title gets the "*" below as on the other platforms too.
             UpdateMacDocumentWindow(isDirty || (ShowColumnOriginalText && _changeSubtitleHashOriginal != originalHash));
-
-            // With two files in the title (translation mode) the dot can't say which one is
-            // unsaved, so each changed file keeps its "*" there too; a single file has the dot only.
-            if (isDirty && ShowColumnOriginalText)
-            {
-                text = "*" + text;
-            }
         }
-        else if (isDirty)
+
+        if (isDirty)
         {
             text = "*" + text;
         }
