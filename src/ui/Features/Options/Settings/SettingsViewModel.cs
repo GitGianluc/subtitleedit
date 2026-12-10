@@ -17,6 +17,7 @@ using Nikse.SubtitleEdit.Core.SubtitleFormats;
 using Nikse.SubtitleEdit.Features.Assa;
 using Nikse.SubtitleEdit.Features.Help.CheckForUpdates;
 using Nikse.SubtitleEdit.Features.Main;
+using Nikse.SubtitleEdit.Features.Main.Layout;
 using Nikse.SubtitleEdit.Features.Options.CustomErrorRules;
 using Nikse.SubtitleEdit.Features.Options.DoNotBreakAfterList;
 using Nikse.SubtitleEdit.Features.Options.WordLists;
@@ -202,6 +203,7 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private bool _forceCrLfOnSave;
     [ObservableProperty] private bool _linuxClipboardUseExternalTool;
     [ObservableProperty] private bool _showFormatLimitWarning;
+    [ObservableProperty] private bool _showEncodingWarning;
     [ObservableProperty] private bool _autoTrimWhiteSpace;
     [ObservableProperty] private bool _removeBlankLinesWhenOpening;
 
@@ -266,6 +268,20 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private bool _showVideoOffsetInStatusBar;
 
     public IReadOnlyList<ToolbarSettingItem> ToolbarItems { get; } = ToolbarSettingItem.CreateItems();
+    public IReadOnlyList<PluginToolbarSettingItem> PluginToolbarItems { get; } = CreatePluginToolbarItems();
+
+    private static IReadOnlyList<PluginToolbarSettingItem> CreatePluginToolbarItems()
+    {
+        try
+        {
+            return PluginToolbarSettingItem.CreateItems(new Logic.Plugins.PluginCatalog().GetPlugins(), Se.Settings.Plugins);
+        }
+        catch (Exception exception)
+        {
+            Se.LogError(exception, "Failed to load plugins for toolbar settings");
+            return [];
+        }
+    }
 
     [ObservableProperty] private bool _fixCommonErrorsSkipStep1;
 
@@ -292,6 +308,7 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private bool _colorOverlap;
     [ObservableProperty] private bool _colorGapTooShort;
     [ObservableProperty] private bool _colorGapInRange;
+    [ObservableProperty] private bool _colorTextAsterisk;
     [ObservableProperty] private bool _showErrorDetailsOnHover;
     [ObservableProperty] private int? _gapRangeMinMs;
     [ObservableProperty] private int? _gapRangeMaxMs;
@@ -454,10 +471,12 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private bool _textBoxColorTags;
     [ObservableProperty] private bool _textBoxLiveSpellCheck;
     [ObservableProperty] private bool _subtitleGridLiveSpellCheck;
+    [ObservableProperty] private bool _subtitleGridFormattingIgnoreFontSize;
     [ObservableProperty] private bool _subtitleGridCenterText;
     [ObservableProperty] private bool _textBoxCenterText;
     [ObservableProperty] private bool _showButtonHints;
     [ObservableProperty] private bool _gridCompactMode;
+    [ObservableProperty] private bool _showErrorsAndBookmarksPanel;
     [ObservableProperty] private bool _gridAlternatingRows;
     [ObservableProperty] private bool _showAssaLayer;
     [ObservableProperty] private bool _showActorBox;
@@ -477,6 +496,9 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private Color _bookmarkColor;
     [ObservableProperty] private Color _bookmarkColor2;
     [ObservableProperty] private Color _bookmarkColor3;
+    [ObservableProperty] private Color _bookmarkColor4;
+    [ObservableProperty] private Color _bookmarkColor5;
+    [ObservableProperty] private Color _bookmarkColor6;
     [ObservableProperty] private Color _spellCheckHighlightColor;
     [ObservableProperty] private Color _gridAlternatingRowColor;
     [ObservableProperty] private Color _gridAlternatingRowColorDark;
@@ -624,22 +646,12 @@ public partial class SettingsViewModel : ObservableObject
         };
         SubtitleGridFormatting = SubtitleGridFormattings[0];
 
-        WaveformDrawStyles = new ObservableCollection<string>
-        {
-            Se.Language.General.Classic,
-            Se.Language.Waveform.WaveformDrawStyleFancy,
-        };
+        WaveformDrawStyles = new ObservableCollection<string>(
+            Enum.GetValues<WaveformDrawStyle>().Select(InitWaveform.GetWaveformDrawStyleName));
         SelectedWaveformDrawStyle = WaveformDrawStyles[0];
 
-        WaveformSpectrogramStyles = new ObservableCollection<string>
-        {
-            Se.Language.General.Classic,
-            Se.Language.Waveform.SpectrogramClassicViridis,
-            Se.Language.Waveform.SpectrogramClassicPlasma,
-            Se.Language.Waveform.SpectrogramClassicInferno,
-            Se.Language.Waveform.SpectrogramClassicTurbo,
-            Se.Language.Waveform.SpectrogramNeon,
-        };
+        WaveformSpectrogramStyles = new ObservableCollection<string>(
+            Enum.GetValues<SeSpectrogramStyle>().Select(SpectrogramStyles.GetName));
         SelectedWaveformSpectrogramStyle = WaveformSpectrogramStyles[0];
 
         WaveformSingleClickActionTypes =
@@ -962,6 +974,7 @@ public partial class SettingsViewModel : ObservableObject
         ForceCrLfOnSave = general.ForceCrLfOnSave;
         LinuxClipboardUseExternalTool = general.LinuxClipboardUseExternalTool;
         ShowFormatLimitWarning = general.ShowFormatLimitWarning;
+        ShowEncodingWarning = general.ShowEncodingWarning;
         AutoTrimWhiteSpace = general.AutoTrimWhiteSpace;
         RemoveBlankLinesWhenOpening = general.RemoveBlankLinesWhenOpening;
 
@@ -1055,12 +1068,18 @@ public partial class SettingsViewModel : ObservableObject
         {
             item.Load(appearance);
         }
+
+        foreach (var item in PluginToolbarItems)
+        {
+            item.Load(Se.Settings.Plugins);
+        }
         ShowPluginsMenu = appearance.ShowPluginsMenu;
         SubtitleGridFontSize = appearance.SubtitleGridFontSize;
         SubtitleGridTextSingleLine = appearance.SubtitleGridTextSingleLine;
         SubtitleGridTextSingleLineSeparator = appearance.SubtitleGridTextSingleLineSeparator;
         SubtitleGridFormatting = MapGridFormattingToText(appearance.SubtitleGridFormattingType);
         SubtitleGridLiveSpellCheck = appearance.SubtitleGridLiveSpellCheck;
+        SubtitleGridFormattingIgnoreFontSize = appearance.SubtitleGridFormattingIgnoreFontSize;
         SubtitleGridCenterText = appearance.SubtitleGridCenterText;
         SubtitleTextBoxAndGridFontName = appearance.SubtitleTextBoxAndGridFontName;
         TextBoxFontSize = appearance.SubtitleTextBoxFontSize;
@@ -1077,6 +1096,7 @@ public partial class SettingsViewModel : ObservableObject
         TextBoxButtonShowRecordSpeech = appearance.TextBoxShowButtonRecordSpeech;
         ShowButtonHints = appearance.ShowHints;
         GridCompactMode = appearance.GridCompactMode;
+        ShowErrorsAndBookmarksPanel = appearance.ShowErrorsAndBookmarksPanel;
         GridAlternatingRows = appearance.GridAlternatingRows;
         ShowAssaLayer = appearance.ShowLayer;
         ShowActorBox = appearance.ShowActor;
@@ -1092,6 +1112,9 @@ public partial class SettingsViewModel : ObservableObject
         BookmarkColor = appearance.BookmarkColor.FromHexToColor();
         BookmarkColor2 = appearance.BookmarkColor2.FromHexToColor();
         BookmarkColor3 = appearance.BookmarkColor3.FromHexToColor();
+        BookmarkColor4 = BookmarkColors.GetHex(3).FromHexToColor();
+        BookmarkColor5 = BookmarkColors.GetHex(4).FromHexToColor();
+        BookmarkColor6 = BookmarkColors.GetHex(5).FromHexToColor();
         SpellCheckHighlightColor = appearance.SpellCheckHighlightColor.FromHexToColor();
         GridAlternatingRowColor = appearance.GridAlternatingRowColor.FromHexToColor();
         GridAlternatingRowColorDark = appearance.GridAlternatingRowColorDark.FromHexToColor();
@@ -1117,49 +1140,13 @@ public partial class SettingsViewModel : ObservableObject
         WaveformShowTimelineTracks = Se.Settings.Waveform.ShowTimelineTracks;
         WaveformTimelineShowThumbnails = Se.Settings.Waveform.TimelineShowThumbnails;
 
-        if (Se.Settings.Waveform.WaveformDrawStyle == WaveformDrawStyle.Classic.ToString())
-        {
-            SelectedWaveformDrawStyle = WaveformDrawStyles[0];
-        }
-        else if (Se.Settings.Waveform.WaveformDrawStyle == WaveformDrawStyle.Fancy.ToString())
-        {
-            SelectedWaveformDrawStyle = WaveformDrawStyles[1];
-        }
-        else
-        {
-            SelectedWaveformDrawStyle = WaveformDrawStyles[0];
-        }
+        SelectedWaveformDrawStyle = InitWaveform.GetWaveformDrawStyleName(
+            InitWaveform.GetWaveformDrawStyle(Se.Settings.Waveform.WaveformDrawStyle));
 
         WaveformGenerateSpectrogram = Se.Settings.Waveform.GenerateSpectrogram;
         WaveformAutoGenerate = Se.Settings.Waveform.WaveformAutoGenerate;
-        if (Se.Settings.Waveform.SpectrogramStyle == SeSpectrogramStyle.Classic.ToString())
-        {
-            SelectedWaveformSpectrogramStyle = WaveformSpectrogramStyles[0];
-        }
-        else if (Se.Settings.Waveform.SpectrogramStyle == SeSpectrogramStyle.ClassicViridis.ToString())
-        {
-            SelectedWaveformSpectrogramStyle = WaveformSpectrogramStyles[1];
-        }
-        else if (Se.Settings.Waveform.SpectrogramStyle == SeSpectrogramStyle.ClassicPlasma.ToString())
-        {
-            SelectedWaveformSpectrogramStyle = WaveformSpectrogramStyles[2];
-        }
-        else if (Se.Settings.Waveform.SpectrogramStyle == SeSpectrogramStyle.ClassicInferno.ToString())
-        {
-            SelectedWaveformSpectrogramStyle = WaveformSpectrogramStyles[3];
-        }
-        else if (Se.Settings.Waveform.SpectrogramStyle == SeSpectrogramStyle.ClassicTurbo.ToString())
-        {
-            SelectedWaveformSpectrogramStyle = WaveformSpectrogramStyles[4];
-        }
-        else if (Se.Settings.Waveform.SpectrogramStyle == SeSpectrogramStyle.Neon.ToString())
-        {
-            SelectedWaveformSpectrogramStyle = WaveformSpectrogramStyles[5];
-        }
-        else
-        {
-            SelectedWaveformSpectrogramStyle = WaveformSpectrogramStyles[0];
-        }
+        SelectedWaveformSpectrogramStyle = SpectrogramStyles.GetName(
+            SpectrogramStyles.Parse(Se.Settings.Waveform.SpectrogramStyle));
 
         WaveformSpectrogramCombinedWaveformHeight = Se.Settings.Waveform.SpectrogramCombinedWaveformHeight;
 
@@ -1237,6 +1224,7 @@ public partial class SettingsViewModel : ObservableObject
         ColorOverlap = general.ColorTimeCodeOverlap;
         ColorGapTooShort = general.ColorGapTooShort;
         ColorGapInRange = general.ColorGapInRange;
+        ColorTextAsterisk = general.ColorTextAsterisk;
         ShowErrorDetailsOnHover = general.ShowErrorDetailsOnHover;
         GapRangeMinMs = general.GapRangeMin.Milliseconds;
         GapRangeMaxMs = general.GapRangeMax.Milliseconds;
@@ -1926,6 +1914,7 @@ public partial class SettingsViewModel : ObservableObject
         general.ForceCrLfOnSave = ForceCrLfOnSave;
         general.LinuxClipboardUseExternalTool = LinuxClipboardUseExternalTool;
         general.ShowFormatLimitWarning = ShowFormatLimitWarning;
+        general.ShowEncodingWarning = ShowEncodingWarning;
         general.AutoTrimWhiteSpace = AutoTrimWhiteSpace;
         general.RemoveBlankLinesWhenOpening = RemoveBlankLinesWhenOpening;
 
@@ -1997,12 +1986,18 @@ public partial class SettingsViewModel : ObservableObject
         {
             item.Save(appearance);
         }
+
+        foreach (var item in PluginToolbarItems)
+        {
+            item.Save(Se.Settings.Plugins);
+        }
         appearance.ShowPluginsMenu = ShowPluginsMenu;
         appearance.SubtitleGridFontSize = SubtitleGridFontSize;
         appearance.SubtitleGridTextSingleLine = SubtitleGridTextSingleLine;
         appearance.SubtitleGridTextSingleLineSeparator = SubtitleGridTextSingleLineSeparator;
         appearance.SubtitleGridFormattingType = MapGridFormattingToCode(SubtitleGridFormatting);
         appearance.SubtitleGridLiveSpellCheck = SubtitleGridLiveSpellCheck;
+        appearance.SubtitleGridFormattingIgnoreFontSize = SubtitleGridFormattingIgnoreFontSize;
         appearance.SubtitleGridCenterText = SubtitleGridCenterText;
         appearance.SubtitleTextBoxAndGridFontName = string.IsNullOrEmpty(SubtitleTextBoxAndGridFontName) ? new Label().FontFamily.Name : SubtitleTextBoxAndGridFontName;
         appearance.SubtitleTextBoxFontSize = TextBoxFontSize;
@@ -2025,6 +2020,9 @@ public partial class SettingsViewModel : ObservableObject
         appearance.BookmarkColor = BookmarkColor.FromColorToHex();
         appearance.BookmarkColor2 = BookmarkColor2.FromColorToHex();
         appearance.BookmarkColor3 = BookmarkColor3.FromColorToHex();
+        appearance.BookmarkColor4 = BookmarkColor4.FromColorToHex();
+        appearance.BookmarkColor5 = BookmarkColor5.FromColorToHex();
+        appearance.BookmarkColor6 = BookmarkColor6.FromColorToHex();
         appearance.SpellCheckHighlightColor = SpellCheckHighlightColor.FromColorToHex();
         appearance.GridAlternatingRowColor = GridAlternatingRowColor.FromColorToHex();
         appearance.GridAlternatingRowColorDark = GridAlternatingRowColorDark.FromColorToHex();
@@ -2035,6 +2033,7 @@ public partial class SettingsViewModel : ObservableObject
         appearance.ShowUpDownDuration = ShowUpDownDuration;
         appearance.ShowUpDownLabels = ShowUpDownLabels;
         appearance.GridCompactMode = GridCompactMode;
+        appearance.ShowErrorsAndBookmarksPanel = ShowErrorsAndBookmarksPanel;
         appearance.GridAlternatingRows = GridAlternatingRows;
         appearance.GridLinesAppearance = SelectedGridLinesVisibility.Type.ToString();
         appearance.WindowsRenderingMode = SelectedWindowsRenderingMode.Mode.ToString();
@@ -2056,40 +2055,18 @@ public partial class SettingsViewModel : ObservableObject
         Se.Settings.Waveform.RememberZoom = WaveformRememberZoom;
         Se.Settings.Waveform.FocusTextBoxAfterInsertNew = WaveformFocusTextboxAfterInsertNew;
 
-        if (SelectedWaveformDrawStyle == Se.Language.General.Classic)
+        var waveformDrawStyleIndex = WaveformDrawStyles.IndexOf(SelectedWaveformDrawStyle);
+        if (waveformDrawStyleIndex >= 0)
         {
-            Se.Settings.Waveform.WaveformDrawStyle = WaveformDrawStyle.Classic.ToString();
-        }
-        else if (SelectedWaveformDrawStyle == Se.Language.Waveform.WaveformDrawStyleFancy)
-        {
-            Se.Settings.Waveform.WaveformDrawStyle = WaveformDrawStyle.Fancy.ToString();
+            Se.Settings.Waveform.WaveformDrawStyle = Enum.GetValues<WaveformDrawStyle>()[waveformDrawStyleIndex].ToString();
         }
 
         Se.Settings.Waveform.GenerateSpectrogram = WaveformGenerateSpectrogram;
         Se.Settings.Waveform.WaveformAutoGenerate = WaveformAutoGenerate;
-        if (SelectedWaveformSpectrogramStyle == Se.Language.General.Classic)
+        var spectrogramStyleIndex = WaveformSpectrogramStyles.IndexOf(SelectedWaveformSpectrogramStyle);
+        if (spectrogramStyleIndex >= 0)
         {
-            Se.Settings.Waveform.SpectrogramStyle = SeSpectrogramStyle.Classic.ToString();
-        }
-        else if (SelectedWaveformSpectrogramStyle == Se.Language.Waveform.SpectrogramClassicPlasma)
-        {
-            Se.Settings.Waveform.SpectrogramStyle = SeSpectrogramStyle.ClassicPlasma.ToString();
-        }
-        else if (SelectedWaveformSpectrogramStyle == Se.Language.Waveform.SpectrogramClassicViridis)
-        {
-            Se.Settings.Waveform.SpectrogramStyle = SeSpectrogramStyle.ClassicViridis.ToString();
-        }
-        else if (SelectedWaveformSpectrogramStyle == Se.Language.Waveform.SpectrogramClassicInferno)
-        {
-            Se.Settings.Waveform.SpectrogramStyle = SeSpectrogramStyle.ClassicInferno.ToString();
-        }
-        else if (SelectedWaveformSpectrogramStyle == Se.Language.Waveform.SpectrogramClassicTurbo)
-        {
-            Se.Settings.Waveform.SpectrogramStyle = SeSpectrogramStyle.ClassicTurbo.ToString();
-        }
-        else if (SelectedWaveformSpectrogramStyle == Se.Language.Waveform.SpectrogramNeon)
-        {
-            Se.Settings.Waveform.SpectrogramStyle = SeSpectrogramStyle.Neon.ToString();
+            Se.Settings.Waveform.SpectrogramStyle = Enum.GetValues<SeSpectrogramStyle>()[spectrogramStyleIndex].ToString();
         }
 
         Se.Settings.Waveform.SpectrogramCombinedWaveformHeight = WaveformSpectrogramCombinedWaveformHeight;
@@ -2164,6 +2141,7 @@ public partial class SettingsViewModel : ObservableObject
         general.ColorTimeCodeOverlap = ColorOverlap;
         general.ColorGapTooShort = ColorGapTooShort;
         general.ColorGapInRange = ColorGapInRange;
+        general.ColorTextAsterisk = ColorTextAsterisk;
         general.ShowErrorDetailsOnHover = ShowErrorDetailsOnHover;
         general.GapRangeMin.Milliseconds = GapRangeMinMs ?? general.GapRangeMin.Milliseconds;
         general.GapRangeMax.Milliseconds = GapRangeMaxMs ?? general.GapRangeMax.Milliseconds;
@@ -3290,6 +3268,7 @@ public partial class SettingsViewModel : ObservableObject
                 Se.Settings.General.ColorTimeCodeOverlap = g.ColorTimeCodeOverlap;
                 Se.Settings.General.ColorGapTooShort = g.ColorGapTooShort;
                 Se.Settings.General.ColorGapInRange = g.ColorGapInRange;
+                Se.Settings.General.ColorTextAsterisk = g.ColorTextAsterisk;
                 Se.Settings.General.GapRangeMin = g.GapRangeMin;
                 Se.Settings.General.GapRangeMax = g.GapRangeMax;
                 Se.Settings.General.ErrorColor = g.ErrorColor;

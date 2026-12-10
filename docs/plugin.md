@@ -70,6 +70,12 @@ download. The index lives at the URL in `PluginConstants.OnlineIndexUrl`
     {
       "name": "Uppercase Selected Lines",
       "description": "Converts the text of the selected lines to UPPERCASE.",
+      "translations": {
+        "Japanese": {
+          "name": "選択した行を大文字に変換",
+          "description": "選択した行のテキストを大文字に変換します。"
+        }
+      },
       "version": "1.0.0",
       "author": "Jane Doe",
       "url": "https://github.com/example/se-uppercase-plugin",
@@ -88,6 +94,16 @@ download. The index lives at the URL in `PluginConstants.OnlineIndexUrl`
 }
 ```
 
+- `translations` is optional. Its keys are Subtitle Edit language names as sent
+  in `uiLanguage`, such as `Japanese`. A missing or blank translation field falls
+  back to the corresponding field in the index for the download list and in
+  the manifest for installed plugins. The top-level index `name` must match the
+  `name` in the installed `plugin.json`, ignoring case, for Subtitle Edit to
+  associate translations with that plugin. Keep the manifest name stable
+  because it identifies the plugin and its settings.
+- Subtitle Edit caches the index when it fetches it for the plugin manager or
+  download list, so installed plugins can display translated metadata offline
+  after the first fetch. Each plugin controls the strings inside its own window.
 - `downloads` is a map of platform key → zip URL. Each key has the form
   `{os}-{arch}` where `os` is `win`, `linux`, or `osx` and `arch` is `x64`,
   `arm64`, `x86`, or `arm`. Keys are matched case-insensitively.
@@ -138,11 +154,12 @@ The manifest lets Subtitle Edit list the plugin in its menus without launching i
 | `menu`         | no       | Intended menu group: `Tools` (default), `File`, `Sync`, `Translate`, `SpellCheck`, or `Assa`. Currently every plugin is listed under a single top-level **Plugins** menu; `menu`-based routing is planned. |
 | `shortcut`     | no       | Suggested keyboard shortcut, e.g. `Control+Shift+U` (modifiers `Control`/`Ctrl`, `Shift`, `Alt`, `Win`/`Cmd` plus one key). Applied as the default binding the first time the plugin is seen, unless the chord is already taken. Users can change it in Options > Shortcuts > Plugins. |
 | `minSeVersion` | no       | Minimum supported Subtitle Edit version. |
-| `icon`         | no       | Icon file name, relative to the plugin folder. |
+| `icon`         | no       | Icon file name (`.png` or `.svg`), relative to the plugin folder. Used for the plugin's toolbar button: users can show any plugin in the toolbar via **Options → Settings → Toolbar** and pick one of twelve built-in icons or this one, which is the default when present. Use a 32×32 image with a transparent background that reads on both light and dark themes. Requires Subtitle Edit 5.5.0 beta 22 or later. |
 | `executables`  | yes\*    | Native executable file names per OS, relative to the plugin folder. |
 | `runtime`      | no       | Set to `"dotnet"` to launch via the shared .NET runtime instead of a native exe. |
 | `entry`        | no       | Entry `.dll` (relative to the plugin folder), used with `runtime: "dotnet"`. |
 | `batch`        | no       | `true` when the plugin supports **Batch convert**: it handles the `batch` and `configure` request types (see [Batch convert](#batch-convert)). Default `false`. |
+| `allowEmptySubtitle` | no | `true` lets the plugin run from the Plugins menu when no subtitle is loaded (e.g. an importer that creates the lines). The request then has an empty `subtitle.paragraphs` and `selectedIndices`. Default `false`: Subtitle Edit shows "No subtitle loaded" instead. Requires Subtitle Edit 5.5.0 beta 22 or later. |
 
 \* Provide either `executables` **or** `runtime` + `entry`. A `dotnet` plugin is
 launched as `dotnet <entry> <requestFilePath>`.

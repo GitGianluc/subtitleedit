@@ -1,6 +1,7 @@
 using Avalonia.Media;
 using Avalonia.Media.Immutable;
 using CommunityToolkit.Mvvm.ComponentModel;
+using Nikse.SubtitleEdit.Logic;
 using Nikse.SubtitleEdit.Logic.Config;
 using Nikse.SubtitleEdit.Logic.Plugins;
 
@@ -17,10 +18,10 @@ public partial class GetPluginsDisplayItem : ObservableObject
 
     public PluginIndexEntry Entry { get; }
 
-    public string Name => Entry.Name;
+    public string Name => Entry.GetDisplayName(Se.LoadedLanguageName);
     public string Version => Entry.Version;
     public string Author => Entry.Author;
-    public string Description => Entry.Description;
+    public string Description => Entry.GetDisplayDescription(Se.LoadedLanguageName, Entry.Description);
     public string Date => Entry.Date;
 
     public bool IsInstalled { get; private set; }
@@ -29,9 +30,10 @@ public partial class GetPluginsDisplayItem : ObservableObject
     public bool NotBusy => !IsBusy;
     public bool CanInstall => NotBusy && IsSupportedOnCurrentPlatform;
 
-    public IBrush? StatusBrush => UpdateAvailable ? AccentBrush : null;
+    // Never null: a binding that yields null clears the foreground, and the status line went invisible.
+    public IBrush StatusBrush => UpdateAvailable ? AccentBrush : EditorChrome.FaintTextBrush;
     public FontWeight StatusFontWeight => UpdateAvailable ? FontWeight.SemiBold : FontWeight.Normal;
-    public double StatusOpacity => UpdateAvailable ? 1.0 : 0.6;
+    public double StatusOpacity => 1.0;
 
     public string DownloadProgressText => $"{(int)System.Math.Round(DownloadProgress)}%";
 

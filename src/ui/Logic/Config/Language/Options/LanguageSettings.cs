@@ -57,9 +57,11 @@ public class LanguageSettings
     public string SubtitleEditBoxPositionBelow { get; set; }
     public string SubtitleEditBoxPositionInline { get; set; }
     public string SubtitleEditBoxPositionAbove { get; set; }
+    public string ShowErrorsAndBookmarksPanel { get; set; }
     public string SubtitleGridLiveSpellCheck { get; set; }
     public string SubtitleGridCenterText { get; set; }
     public string SubtitleGridShowFormatting { get; set; }
+    public string SubtitleGridFormattingIgnoreFontSize { get; set; }
     public string ShowUpDownStartTime { get; set; }
     public string ShowUpDownEndTime { get; set; }
     public string ShowUpDownDuration { get; set; }
@@ -80,6 +82,9 @@ public class LanguageSettings
     public string BookmarkColor { get; set; }
     public string BookmarkColor2 { get; set; }
     public string BookmarkColor3 { get; set; }
+    public string BookmarkColor4 { get; set; }
+    public string BookmarkColor5 { get; set; }
+    public string BookmarkColor6 { get; set; }
     public string SpellCheckHighlightColor { get; set; }
     public string SingleLineMaxLength { get; set; }
     public string OptimalCharsPerSec { get; set; }
@@ -133,6 +138,7 @@ public class LanguageSettings
     public string ColorTextTooWide { get; set; }
     public string ColorTextTooManyLines { get; set; }
     public string ColorTextTooManyLinesX { get; set; }
+    public string ColorTextAsterisk { get; set; }
     public string ColorCharactersPerSecond { get; set; }
     public string ColorWordsPerMinute { get; set; }
     public string ColorOverlap { get; set; }
@@ -374,6 +380,7 @@ public class LanguageSettings
     public string ForceCrLfOnSave { get; set; }
     public string LinuxClipboardUseExternalTool { get; set; }
     public string ShowFormatLimitWarning { get; set; }
+    public string ShowEncodingWarning { get; set; }
     public string TextBoxButtonShowAutoBreak { get; set; }
     public string TextBoxButtonShowUnbreak { get; set; }
     public string TextBoxButtonShowItalic { get; set; }
@@ -475,9 +482,11 @@ public class LanguageSettings
         SubtitleEditBoxPositionBelow = "Text box below grid";
         SubtitleEditBoxPositionInline = "Inline editing in grid";
         SubtitleEditBoxPositionAbove = "Text box above grid";
+        ShowErrorsAndBookmarksPanel = "Show errors and bookmarks left of the subtitle grid";
         SubtitleGridLiveSpellCheck = "Live spell check in subtitle grid";
         SubtitleGridCenterText = "Center text in subtitle grid";
         SubtitleGridShowFormatting = "Show formatted (HTML/ASSA) text in subtitle grid";
+        SubtitleGridFormattingIgnoreFontSize = "Ignore font size when showing formatting in subtitle grid";
         ShowUpDownStartTime = "Show up/down control for \"Show\"";
         ShowUpDownEndTime = "Show up/down control for \"Hide\"";
         ShowUpDownDuration = "Show up/down control for \"Duration\"";
@@ -498,6 +507,9 @@ public class LanguageSettings
         BookmarkColor = "Bookmark color";
         BookmarkColor2 = "Bookmark color 2";
         BookmarkColor3 = "Bookmark color 3";
+        BookmarkColor4 = "Bookmark color 4";
+        BookmarkColor5 = "Bookmark color 5";
+        BookmarkColor6 = "Bookmark color 6";
         SpellCheckHighlightColor = "Spell check highlight color";
         SingleLineMaxLength = "Single line max length";
         OptimalCharsPerSec = "Optimal chars/sec";
@@ -551,6 +563,7 @@ public class LanguageSettings
         ColorTextTooWide = "Color text if too wide (pixels)";
         ColorTextTooManyLines = "Color text if more than 2 lines";
         ColorTextTooManyLinesX = "Color text if more than {0} lines";
+        ColorTextAsterisk = "Color text with asterisk (*)";
         ColorCharactersPerSecond = "Color characters/sec if too high";
         ColorWordsPerMinute = "Color words/min if too high";
         ColorOverlap = "Color time code overlap";
@@ -791,6 +804,7 @@ public class LanguageSettings
         ForceCrLfOnSave = "Force CR+LF on save (text subtitle files)";
         LinuxClipboardUseExternalTool = "Copy text via xclip/wl-copy (keeps accented characters)";
         ShowFormatLimitWarning = "Warn on save when lines exceed the format's limits (e.g. SCC 32 chars/line)";
+        ShowEncodingWarning = "Warn on save when characters cannot be saved in the selected encoding (e.g. ANSI)";
         TextBoxButtonShowAutoBreak = "Text box: show auto-break button";
         TextBoxButtonShowUnbreak = "Text box: show unbreak button";
         TextBoxButtonShowItalic = "Text box: show italic button";

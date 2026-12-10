@@ -10,6 +10,7 @@ public class LanguageTranslate
     public string ReCopyTextToClipboard { get; set; }
     public string BlockXOfY { get; set; }
     public string TextInClipboardIsSameAsSourceText { get; set; }
+    public string TextInClipboardIsSameAsPreviousBlock { get; set; }
     public string LineMerge { get; set; }
     public string DelayInSecondsBetweenRequests { get; set; }
     public string MaxBytesPerRequest { get; set; }
@@ -53,6 +54,10 @@ public class LanguageTranslate
     public string GlossaryXTermsImported { get; set; }
     public string GlossaryXTermsExported { get; set; }
     public string PreviousLinesAsContext { get; set; }
+    public string FollowingLinesAsContext { get; set; }
+    public string MaxContextCharacters { get; set; }
+    public string ZeroMeansNoLimit { get; set; }
+    public string WholeSubtitleAsContext { get; set; }
     public string LinesPerBatch { get; set; }
     public string KeepLineBreaks { get; set; }
     public string SamplingParameters { get; set; }
@@ -101,6 +106,7 @@ public class LanguageTranslate
         ReCopyTextToClipboard = "Re-copy text to clipboard (for translator/AI)";
         BlockXOfY = "Block {0} of {1}";
         TextInClipboardIsSameAsSourceText = "The text in clipboard is the same as the source text, please try again.";
+        TextInClipboardIsSameAsPreviousBlock = "The text in clipboard is the translation of the previous block - copy the translation of this block, then try again.";
         LineMerge = "Line merge";
         DelayInSecondsBetweenRequests = "Delay in seconds between requests";
         MaxBytesPerRequest = "Max bytes per request";
@@ -144,6 +150,10 @@ public class LanguageTranslate
         GlossaryXTermsImported = "{0} terms imported";
         GlossaryXTermsExported = "{0} terms exported";
         PreviousLinesAsContext = "Previous lines as context";
+        FollowingLinesAsContext = "Following lines as context";
+        MaxContextCharacters = "Max context characters";
+        ZeroMeansNoLimit = "0 = no limit (whole subtitle: half the server context)";
+        WholeSubtitleAsContext = "Send whole subtitle as context (as much as fits)";
         LinesPerBatch = "Lines per batch";
         KeepLineBreaks = "Keep line breaks";
         SamplingParameters = "Sampling parameters";

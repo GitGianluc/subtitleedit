@@ -205,6 +205,12 @@ public class SeGeneral
     /// </summary>
     public bool ShowFormatLimitWarning { get; set; } = true;
 
+    /// <summary>
+    /// Warn before saving with an encoding (e.g. Windows-1252) that cannot hold every character -
+    /// those are written as '?' (#17497). Cleared via "Do not show again".
+    /// </summary>
+    public bool ShowEncodingWarning { get; set; } = true;
+
     public bool ColorDurationTooShort { get; set; }
     public bool ColorDurationTooLong { get; set; }
     public bool ColorTextTooLong { get; set; }
@@ -213,6 +219,9 @@ public class SeGeneral
     public string ColorTextTooWideFontName { get; set; }
     public int ColorTextTooWideFontSize { get; set; }
     public bool ColorTextTooManyLines { get; set; }
+
+    /// <summary>Flag text with an asterisk - e.g. a "*" placeholder left instead of a translation.</summary>
+    public bool ColorTextAsterisk { get; set; }
     public bool ColorCharactersPerSecond { get; set; }
     public bool ColorWordsPerMinute { get; set; }
     public bool ColorTimeCodeOverlap { get; set; }

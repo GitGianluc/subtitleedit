@@ -49,6 +49,7 @@ public class SeAppearance
     public bool SubtitleTextBoxColorTags { get; set; }
     public int SubtitleGridFormattingType { get; set; }
     public bool SubtitleGridLiveSpellCheck { get; set; }
+    public bool SubtitleGridFormattingIgnoreFontSize { get; set; }
 
     /// <summary>
     /// Backdrop behind subtitle bitmap thumbnails in the OCR and binary-edit grids, as
@@ -61,9 +62,18 @@ public class SeAppearance
     public bool SubtitleTextBoxLiveSpellCheck { get; set; }
     public bool ShowHints { get; set; }
     public bool GridCompactMode { get; set; }
+
+    /// <summary>
+    /// Shows the errors and bookmarks panel left of the subtitle grid in every layout (it was
+    /// layout 14's quality control panel before that became the dubbing layout).
+    /// </summary>
+    public bool ShowErrorsAndBookmarksPanel { get; set; }
     public string BookmarkColor { get; set; }
     public string BookmarkColor2 { get; set; }
     public string BookmarkColor3 { get; set; }
+    public string BookmarkColor4 { get; set; }
+    public string BookmarkColor5 { get; set; }
+    public string BookmarkColor6 { get; set; }
     public string DarkModeBackgroundColor { get; set; }
     public string DarkModeForegroundColor { get; set; }
     public bool UseFocusedButtonBackgroundColor { get; set; }
@@ -176,6 +186,9 @@ public class SeAppearance
         BookmarkColor = Color.Parse("#C07800").FromColorToHex();
         BookmarkColor2 = Color.Parse("#2F7FD0").FromColorToHex();
         BookmarkColor3 = Color.Parse("#2E9A48").FromColorToHex();
+        BookmarkColor4 = Color.Parse(BookmarkColors.DefaultHex4).FromColorToHex();
+        BookmarkColor5 = Color.Parse(BookmarkColors.DefaultHex5).FromColorToHex();
+        BookmarkColor6 = Color.Parse(BookmarkColors.DefaultHex6).FromColorToHex();
         SpellCheckHighlightColor = Colors.Red.FromColorToHex();
         GridCompactMode = true;
         ShowLayer = true;

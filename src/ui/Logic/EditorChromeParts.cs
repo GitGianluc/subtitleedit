@@ -744,6 +744,28 @@ internal static partial class EditorChrome
     }
 
     /// <summary>
+    /// One button-bar item: <paramref name="actions"/> (buttons that are not part of a Cancel/OK
+    /// pair, e.g. Back, Skip, Export) in the given order on every platform, followed by
+    /// <paramref name="cancelToPrimary"/> in the platform's order. Passed to a bar as a single
+    /// item, so the bar's Windows reversal cannot move the actions past Cancel.
+    /// </summary>
+    internal static StackPanel MakeButtonGroup(Control[] actions, params Control[] cancelToPrimary)
+    {
+        return MakeButtonGroup(actions, cancelToPrimary, primaryFirst: null);
+    }
+
+    internal static StackPanel MakeButtonGroup(Control[] actions, Control[] cancelToPrimary, bool? primaryFirst)
+    {
+        var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, VerticalAlignment = VerticalAlignment.Center };
+        foreach (var button in actions.Concat(InPlatformButtonOrder(cancelToPrimary, primaryFirst)))
+        {
+            panel.Children.Add(WithoutMargin(button));
+        }
+
+        return panel;
+    }
+
+    /// <summary>
     /// The bottom bar: optional status/summary on the left, the buttons on the right (pass them as
     /// Cancel, ..., primary; they are shown in the platform's order, see
     /// <see cref="InPlatformButtonOrder{T}"/>).
@@ -1530,6 +1552,24 @@ internal static partial class EditorChrome
         progressBar.Bind(RangeBase.ValueProperty, new Binding(valueProperty));
         return progressBar;
     }
+
+    /// <summary>
+    /// A slim 0-100 progress bar for inside a list row or button, without the bar's own progress
+    /// text (it is drawn over the track, so digits and fill overlap) - put the percent beside it.
+    /// MinWidth/MinHeight are reset because FluentTheme's defaults would blow past a small size.
+    /// </summary>
+    internal static ProgressBar MakeThinProgressBar(double width = double.NaN) => new()
+    {
+        Minimum = 0,
+        Maximum = 100,
+        Width = width,
+        MinWidth = 0,
+        Height = 4,
+        MinHeight = 0,
+        CornerRadius = new CornerRadius(2),
+        HorizontalAlignment = double.IsNaN(width) ? HorizontalAlignment.Stretch : HorizontalAlignment.Center,
+        VerticalAlignment = VerticalAlignment.Center,
+    };
 
     /// <summary>
     /// Dim status line under the progress bar of a download dialog.

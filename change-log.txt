@@ -3,6 +3,77 @@ Subtitle Edit Changelog
 
 -----------------------------------------------------------------------------------------------------
 
+v5.5.0-rc1 (8th of December 2026)
+
+* Speech to text: Azure Speech (MAI-Transcribe) engine - thx Soren90912
+* Speech to text: Cohere Transcribe 2 replaces Cohere 1 and is the new default model - thx Oplay66
+* Plugins: toolbar buttons with theme icons - thx Quaraxkad
+* Plugins: can opt in to running with no subtitle loaded - thx Quaraxkad
+* Bookmarks: red, yellow and purple colors
+* Option to ignore font size when showing formatting in subtitle grid - thx rRobis
+* Copy-paste translate: guard against stale clipboard and better line-count matching
+* Original subtitle: align lines in order and follow time offsets - thx bichitoxxx
+* Faster original-subtitle waveform cues
+* Fix Beautify/Improve time codes requiring a waveform in the layout - thx moob158
+* Fix typing with fcitx input methods on Linux for non-CJK locales - thx dzungtvd
+* Update CrispASR to v0.8.57
+* Update yt-dlp to 2026.12.06
+* Update German translation - thx FunkyKnilch
+* Update Japanese translation - thx hisui3393
+
+
+-----------------------------------------------------------------------------------------------------
+
+v5.5.0-beta21 (6th of December 2026)
+
+* Layout 14: dubbing workspace with script view, voices per actor, progress and approve/re-voice
+* Errors and bookmarks panel can be shown in all layouts (Settings > Appearance, with toggle shortcut)
+* List errors: zero duration, double punctuation, double space and asterisk checks
+* Waveform: Pens and Ribbon styles, spectrogram Harmonic Traces and Mel Bands, cycle shortcut
+* Advanced translate: following lines as context, max context size, whole subtitle as context
+* Advanced translate: retry two-speaker cues that come back with fewer lines - thx Makar8000
+* Auto-translate: one speaker per line for dialogue cues, like the source - thx Makar8000
+* Auto-translate: shortcuts for translating selected lines
+* Auto-backup also saves the original subtitle
+* Compare: allow copying selected reference text - thx AndrewCis/perkesfurmah-collab
+* Plugins: localized names and descriptions from the catalog - thx hisui3393
+* nOCR: read the degree sign (°) and ordinal (º) - thx giaonmarcello562-web
+* Do not break after: pick pt-BR or pt-PT list for Portuguese - thx mariajuferreira1958-creator
+* Fix pixel width check ignoring ASSA font size tags - thx roberts-bh
+* Fix merge lines with keep breaks not respecting max lines - thx StatTark/kadrimarzouki
+* Fix Spanish language suffix in batch convert/double translate - thx StatTark/verbal666
+* Update Dark theme backgrounds
+* Update Japanese translation - thx hisui3393
+* Update Korean translation - thx 12si27
+
+
+-----------------------------------------------------------------------------------------------------
+
+v5.5.0-beta20 (5th of December 2026)
+
+* Speech to text: Crisp ASR Jais (Arabic)
+* Speech to text: Crisp ASR GigaAM-Multilingual-v2 (21 languages) and GigaAM-v4, always with VAD
+* AI Review: MiniCPM5 model
+* Fix common errors: start time, duration and break buttons in the edit box
+* DVD Studio Pro: custom STL header in File > Properties and Batch convert - thx dellmelo
+* Spell check: treat typographic apostrophe (’) as straight apostrophe - thx GitGianluc
+* Fix long lines after unbreaking lines in Batch convert - thx shotfirer/AndrewCis
+* Fix common errors: refresh rules when the language changes - thx pdjdev
+* Fix OCR removing accents on capital I and French î/û - thx Codling
+* Fix seconv leaving output files hidden on macOS after --overwrite - thx ocococococ
+* Fix Thai (Windows-874) and Greek ANSI encoding detection - thx farisbasha
+* Fix translation mode: promoted reference rows not shown on the waveform - thx v2901061-bit
+* Fix inline editing: show text errors as a border around the editor - thx v2901061-bit
+* Fix order of extra dialog buttons (Back, Skip, Export, ...) on Windows
+* Update CrispASR to v0.8.56
+* Update llama.cpp to b12977
+* Update German translation - thx FunkyKnilch
+* Update Italian translation - thx bovirus
+* Update Japanese translation - thx hisui3393/yuk1-kondo
+
+
+-----------------------------------------------------------------------------------------------------
+
 v5.5.0-beta19 (3rd of December 2026)
 
 * Dialog buttons follow the platform order (OK/Yes first on Windows, last on macOS/Linux) - thx David

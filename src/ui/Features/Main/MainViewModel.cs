@@ -1675,8 +1675,8 @@ public partial class MainViewModel :
     }
 
     /// <summary>
-    /// Switches layout 14's track rows above the waveform on or off for the other layouts
-    /// (#16354) and rebuilds the layout to show it. Posted, as the menu item that calls this
+    /// Switches the video and subtitle track rows above the waveform on or off (#16354) and
+    /// rebuilds the layout to show it. Posted, as the menu item that calls this
     /// lives in the waveform the rebuild replaces.
     /// </summary>
     [RelayCommand]
@@ -1684,11 +1684,6 @@ public partial class MainViewModel :
     {
         _shortcutManager.ClearKeys();
         Se.Settings.Waveform.ShowTimelineTracks = !Se.Settings.Waveform.ShowTimelineTracks;
-        if (Se.Settings.General.LayoutNumber == 14)
-        {
-            return; // the editor-style layout always has them
-        }
-
         Dispatcher.UIThread.Post(() =>
         {
             if (AreVideoControlsUndocked)
@@ -1697,6 +1692,30 @@ public partial class MainViewModel :
             }
 
             SetLayout(Se.Settings.General.LayoutNumber);
+        });
+    }
+
+    /// <summary>
+    /// Switches the errors and bookmarks panel left of the subtitle grid on or off (the
+    /// Settings - Appearance option) and rebuilds the layout to show it.
+    /// </summary>
+    [RelayCommand]
+    internal void ToggleErrorsAndBookmarksPanel()
+    {
+        _shortcutManager.ClearKeys();
+        Se.Settings.Appearance.ShowErrorsAndBookmarksPanel = !Se.Settings.Appearance.ShowErrorsAndBookmarksPanel;
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (AreVideoControlsUndocked)
+            {
+                UndockControls(_undockMode);
+                return;
+            }
+
+            // Keep the splitter positions the user has on screen, as Settings - OK does.
+            var positions = InitLayout.SaveLayoutPositions(ContentGrid.Children.FirstOrDefault() as Grid);
+            SetLayout(Se.Settings.General.LayoutNumber);
+            InitLayout.RestoreLayoutPositions(positions, ContentGrid.Children.FirstOrDefault() as Grid);
         });
     }
 
@@ -3327,7 +3346,19 @@ public partial class MainViewModel :
         // interprets the \pos below in the same space the dialog measured in.
         _subtitle.Header = result.ResultSubtitle.Header;
 
-        selectedItem.Text = AssaSetPositionViewModel.ApplyPositionTags(selectedItem.Text, result.ResultTags);
+        // Apply to every selected line, like SE4's "Apply to: Selected lines" (#17510); the
+        // dialog previews the focused line only.
+        var targets = SubtitleGridSelectedItems;
+        if (!targets.Contains(selectedItem))
+        {
+            targets.Add(selectedItem);
+        }
+
+        foreach (var line in targets)
+        {
+            line.Text = AssaSetPositionViewModel.ApplyPositionTags(line.Text, result.ResultTags);
+        }
+
         RefreshSubtitlePreview();
     }
 
@@ -3958,18 +3989,15 @@ public partial class MainViewModel :
 
             // Pass 2: rows that display nothing yet claim still-unclaimed lines by time code. In
             // the steady state every row is already linked and this does nothing; after a wholesale
-            // rebuild it is the full match.
-            foreach (var row in Subtitles)
+            // rebuild it is the full match, aligned in order like opening the original (#17483).
+            var assignment = ImportOriginalHelper.AlignRows(Subtitles,
+                row => !row.IsReferenceOnly && row.ReferenceParagraphId == null, original, used);
+            for (var i = 0; i < Subtitles.Count; i++)
             {
-                if (row.IsReferenceOnly || row.ReferenceParagraphId != null)
-                {
-                    continue;
-                }
-
-                var index = ImportOriginalHelper.FindOriginalLineIndex(row, original, used);
+                var index = assignment[i];
                 if (index >= 0)
                 {
-                    used[index] = true;
+                    var row = Subtitles[i];
                     row.ReferenceParagraphId = original.Paragraphs[index].Id;
                     row.OriginalText = original.Paragraphs[index].Text;
                 }
@@ -7640,7 +7668,7 @@ public partial class MainViewModel :
             process.Start();
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();
-            await Task.Run(() => process.WaitForExit());
+            await process.WaitForExitAsync();
 
             if (process.ExitCode != 0 || !File.Exists(outputFileName))
             {
@@ -7781,7 +7809,7 @@ public partial class MainViewModel :
                 process.Start();
                 process.BeginOutputReadLine();
                 process.BeginErrorReadLine();
-                await Task.Run(() => process.WaitForExit());
+                await process.WaitForExitAsync();
 
                 if (process.ExitCode != 0 || !File.Exists(clipFileName))
                 {
@@ -7884,68 +7912,38 @@ public partial class MainViewModel :
     }
 
     [RelayCommand]
-    private async Task SpectrogramToggleStyle()
+    private void SpectrogramToggleStyle()
     {
-        if (Window == null || AudioVisualizer == null || AudioVisualizer?.WavePeaks == null || string.IsNullOrEmpty(_videoFileName))
+        if (Window == null || AudioVisualizer?.WavePeaks == null || string.IsNullOrEmpty(_videoFileName))
         {
             return;
         }
 
-        var currentStyle = Se.Settings.Waveform.SpectrogramStyle;
-
-        // Cycle through available spectrogram styles
-        if (currentStyle == nameof(SeSpectrogramStyle.Classic))
-        {
-            Se.Settings.Waveform.SpectrogramStyle = nameof(SeSpectrogramStyle.ClassicViridis);
-        }
-        else if (currentStyle == nameof(SeSpectrogramStyle.ClassicViridis))
-        {
-            Se.Settings.Waveform.SpectrogramStyle = nameof(SeSpectrogramStyle.ClassicPlasma);
-        }
-        else if (currentStyle == nameof(SeSpectrogramStyle.ClassicPlasma))
-        {
-            Se.Settings.Waveform.SpectrogramStyle = nameof(SeSpectrogramStyle.ClassicInferno);
-        }
-        else if (currentStyle == nameof(SeSpectrogramStyle.ClassicInferno))
-        {
-            Se.Settings.Waveform.SpectrogramStyle = nameof(SeSpectrogramStyle.ClassicTurbo);
-        }
-        else if (currentStyle == nameof(SeSpectrogramStyle.ClassicTurbo))
-        {
-            Se.Settings.Waveform.SpectrogramStyle = nameof(SeSpectrogramStyle.Neon);
-        }
-        else // Neon or any other value, cycle back to Classic
-        {
-            Se.Settings.Waveform.SpectrogramStyle = nameof(SeSpectrogramStyle.Classic);
-        }
-
-        var spectrogramFileName = WavePeakGenerator2.SpectrogramDrawer.GetSpectrogramFileName(_videoFileName, _audioTrack?.FfIndex ?? -1);
-        if (File.Exists(spectrogramFileName))
-        {
-            AudioVisualizer.SetSpectrogram(TryLoadCachedSpectrogram(spectrogramFileName));
-
-            AudioVisualizer.ResetCache();
-            _updateAudioVisualizer = true;
-        }
-
-        ShowStatus(AddSpaceBeforeUppercaseLetter(Se.Settings.Waveform.SpectrogramStyle));
+        var current = SpectrogramStyles.Parse(Se.Settings.Waveform.SpectrogramStyle);
+        var styles = Enum.GetValues<SeSpectrogramStyle>();
+        var next = styles[(Array.IndexOf(styles, current) + 1) % styles.Length];
+        Se.Settings.Waveform.SpectrogramStyle = next.ToString();
+        ReloadSpectrogramStyle();
+        ShowStatus(SpectrogramStyles.GetName(next));
     }
 
-    private string AddSpaceBeforeUppercaseLetter(string spectrogramStyle)
+    private void ReloadSpectrogramStyle()
     {
-        var sb = new StringBuilder();
-        for (var i = 0; i < spectrogramStyle.Length; i++)
+        if (AudioVisualizer == null || string.IsNullOrEmpty(_videoFileName))
         {
-            var c = spectrogramStyle[i];
-            if (i > 0 && char.IsUpper(c) && !char.IsUpper(spectrogramStyle[i - 1]))
-            {
-                sb.Append(' ');
-            }
-
-            sb.Append(c);
+            return;
         }
 
-        return sb.ToString().Trim();
+        var fileName = WavePeakGenerator2.SpectrogramDrawer.GetSpectrogramFileName(_videoFileName, _audioTrack?.FfIndex ?? -1);
+        var spectrogram = TryLoadCachedSpectrogram(fileName);
+        if (spectrogram != null && IsSmpteTimingEnabled)
+        {
+            spectrogram.SampleDuration /= 1.001;
+        }
+
+        AudioVisualizer.SetSpectrogram(spectrogram);
+        AudioVisualizer.ResetCache();
+        _updateAudioVisualizer = true;
     }
 
     [RelayCommand]
@@ -10070,7 +10068,9 @@ public partial class MainViewModel :
             return;
         }
 
-        if (IsEmpty)
+        // Importers (e.g. lyrics embedded in audio tags) opt in via "allowEmptySubtitle" (#17464).
+        var isEmpty = IsEmpty;
+        if (isEmpty && !plugin.Manifest.AllowEmptySubtitle)
         {
             ShowSubtitleNotLoadedMessage();
             return;
@@ -10079,14 +10079,14 @@ public partial class MainViewModel :
         if (!plugin.CanRun)
         {
             await MessageBox.Show(Window, Se.Language.General.Error,
-                string.Format(Se.Language.Plugins.PluginXHasNoExecutable, plugin.Manifest.Name),
+                string.Format(Se.Language.Plugins.PluginXHasNoExecutable, plugin.DisplayName),
                 MessageBoxButtons.OK, MessageBoxIcon.Error);
             return;
         }
 
         // Indices and counts are in working-subtitle terms: a read-only reference showing its
         // non-matching lines adds display-only rows to the grid that the plugin never receives.
-        var selectedIndices = GetSelectedSubtitleIndices();
+        var selectedIndices = isEmpty ? new List<int>() : GetSelectedSubtitleIndices();
         var lineCount = Subtitles.Count(p => !p.IsReferenceOnly);
         if (selectedIndices.Count > 0 && selectedIndices.Count < lineCount)
         {
@@ -10100,8 +10100,8 @@ public partial class MainViewModel :
                 // "Do not ask again" remembers the answer (#14844); Manage plugins can change it back.
                 var (choice, doNotAskAgain) = await MessageBox.ShowWithDoNotAskAgain(
                     Window,
-                    plugin.Manifest.Name,
-                    string.Format(Se.Language.Plugins.ApplyPluginToWhichLinesX, plugin.Manifest.Name),
+                    plugin.DisplayName,
+                    string.Format(Se.Language.Plugins.ApplyPluginToWhichLinesX, plugin.DisplayName),
                     Se.Language.Plugins.DoNotAskAgain,
                     MessageBoxButtons.Cancel,
                     MessageBoxIcon.Question,
@@ -10138,7 +10138,7 @@ public partial class MainViewModel :
         if (!runResult.Succeeded || runResult.Response == null)
         {
             await MessageBox.Show(Window, Se.Language.General.Error,
-                runResult.ErrorMessage ?? string.Format(Se.Language.Plugins.PluginXFailed, plugin.Manifest.Name),
+                runResult.ErrorMessage ?? string.Format(Se.Language.Plugins.PluginXFailed, plugin.DisplayName),
                 MessageBoxButtons.OK, MessageBoxIcon.Error);
             return;
         }
@@ -10153,7 +10153,7 @@ public partial class MainViewModel :
         {
             await MessageBox.Show(Window, Se.Language.General.Error,
                 string.IsNullOrWhiteSpace(response.Message)
-                    ? string.Format(Se.Language.Plugins.PluginXReportedError, plugin.Manifest.Name)
+                    ? string.Format(Se.Language.Plugins.PluginXReportedError, plugin.DisplayName)
                     : response.Message!,
                 MessageBoxButtons.OK, MessageBoxIcon.Error);
             return;
@@ -10177,7 +10177,7 @@ public partial class MainViewModel :
         }
 
         ShowStatus(string.IsNullOrWhiteSpace(response.Message)
-            ? string.Format(Se.Language.Plugins.PluginXDone, plugin.Manifest.Name)
+            ? string.Format(Se.Language.Plugins.PluginXDone, plugin.DisplayName)
             : response.Message!);
     }
 
@@ -10212,7 +10212,10 @@ public partial class MainViewModel :
     private PluginRequest BuildPluginRequest(InstalledPlugin plugin, List<int> selectedIndices)
     {
         var request = PluginRequestHelper.CreateRequest(plugin, PluginConstants.RequestTypeRun);
-        request.Subtitle = PluginRequestHelper.ToPluginSubtitle(GetUpdateSubtitle(), SelectedSubtitleFormat, _subtitleFileName ?? string.Empty);
+
+        // A blank new document still has one empty row in the grid; send no lines at all.
+        var subtitle = IsEmpty ? new Subtitle() : GetUpdateSubtitle();
+        request.Subtitle = PluginRequestHelper.ToPluginSubtitle(subtitle, SelectedSubtitleFormat, _subtitleFileName ?? string.Empty);
         if (ShowColumnOriginalText)
         {
             var original = GetUpdateSubtitleOriginal();
@@ -10242,7 +10245,7 @@ public partial class MainViewModel :
         if (subtitle.Paragraphs.Count == 0)
         {
             await MessageBox.Show(Window!, Se.Language.General.Error,
-                string.Format(Se.Language.Plugins.PluginXReturnedUnparsableSubtitle, plugin.Manifest.Name),
+                string.Format(Se.Language.Plugins.PluginXReturnedUnparsableSubtitle, plugin.DisplayName),
                 MessageBoxButtons.OK, MessageBoxIcon.Error);
             return false;
         }
@@ -10262,7 +10265,7 @@ public partial class MainViewModel :
             // Structured results are completed tool changes, not pending manual edits.
             // Record their exact times before ordinary change detection can snap them again.
             var toolApply = BeginToolApply(string.IsNullOrWhiteSpace(response.UndoDescription)
-                ? plugin.Manifest.Name : response.UndoDescription);
+                ? plugin.DisplayName : response.UndoDescription);
             EndToolApply(toolApply, () =>
             {
                 if (pluginSubtitle.Header != null)
@@ -10326,6 +10329,7 @@ public partial class MainViewModel :
         RebuildPluginShortcutEntries();
         LoadShortcuts();
         Layout.InitMenu.UpdatePluginsMenu(this);
+        RebuildToolbar(); // plugin buttons follow installs, removals and enable/disable
         if (OperatingSystem.IsMacOS())
         {
             // Also rebuilds the native Plugins menu with the current gestures.
@@ -12292,7 +12296,7 @@ public partial class MainViewModel :
             return;
         }
 
-        await ShowDialogAsync<BurnInWindow, BurnInViewModel>(vm => { vm.Initialize(_videoFileName ?? string.Empty, GetUpdateSubtitle(), SelectedSubtitleFormat); });
+        await ShowDialogAsync<BurnInWindow, BurnInViewModel>(vm => { vm.Initialize(_videoFileName ?? string.Empty, GetUpdateSubtitle(), SelectedSubtitleFormat, _audioTrack?.FfIndex ?? -1); });
     }
 
     [RelayCommand]
@@ -12337,7 +12341,7 @@ public partial class MainViewModel :
         }
 
         subtitle.Renumber();
-        await ShowDialogAsync<BurnInWindow, BurnInViewModel>(vm => { vm.InitializeSelectedLines(_videoFileName, subtitle, SelectedSubtitleFormat); });
+        await ShowDialogAsync<BurnInWindow, BurnInViewModel>(vm => { vm.InitializeSelectedLines(_videoFileName, subtitle, SelectedSubtitleFormat, _audioTrack?.FfIndex ?? -1); });
     }
 
     [RelayCommand]
@@ -13766,6 +13770,59 @@ public partial class MainViewModel :
                 ShowStatus(string.Empty);
             }
         }
+    }
+
+    /// <summary>
+    /// Picks the default engine and voice of the dubbing layout (14), with the dialog of "Speak
+    /// from current line" offering every engine. It installs the engine and voice when needed and
+    /// remembers the pick for next time.
+    /// </summary>
+    internal async Task<bool> PickDubbingVoice()
+    {
+        if (Window == null)
+        {
+            return false;
+        }
+
+        var vm = await ShowDialogAsync<SpeakFromLineWindow, SpeakFromLineViewModel>(p =>
+            p.InitializeDubbing(Se.Language.Main.DubbingPickVoiceTitle, Se.Language.Main.DubbingPickVoiceHint));
+        _shortcutManager.ClearKeys();
+        if (!vm.OkPressed || vm.SelectedEngine == null || vm.SelectedVoice == null)
+        {
+            return false;
+        }
+
+        var session = Features.Main.Layout.Dubbing.DubbingSession.For(this);
+        var engine = session.AdoptEngine(vm.SelectedEngine);
+        session.SetDefaultVoice(new Features.Main.Layout.Dubbing.DubVoice(engine, vm.SelectedVoice, vm.HasLanguageParameter ? vm.SelectedLanguage : null));
+        return true;
+    }
+
+    /// <summary>
+    /// Gives each speaker of the dubbing layout a voice with the Text to Speech cast dialog: any
+    /// engine, voice, model and instruction per speaker, pre-filled with the cast remembered from
+    /// last time (the dialog saves it again on OK).
+    /// </summary>
+    internal async Task<bool> PickDubbingCast(IReadOnlyList<string> actors)
+    {
+        if (Window == null)
+        {
+            return false;
+        }
+
+        var session = Features.Main.Layout.Dubbing.DubbingSession.For(this);
+        var engines = ActorVoiceDetector.FilterUsableEngines(session.Engines).ToList();
+        var result = await ShowDialogAsync<ActorVoiceMappingWindow, ActorVoiceMappingViewModel>(p =>
+            p.Initialize(actors, engines, Se.Settings.Video.TextToSpeech.LastActorVoiceMappings ?? [],
+                session.DefaultVoice?.Engine, session.DefaultVoice?.Voice, ActorVoiceDetector.CastKind.AssaActors, string.Empty));
+        _shortcutManager.ClearKeys();
+        if (!result.OkPressed)
+        {
+            return false;
+        }
+
+        await session.ApplyCastAsync(actors, result.Mappings);
+        return true;
     }
 
     /// <summary>
@@ -15641,16 +15698,23 @@ public partial class MainViewModel :
             return;
         }
 
-        if (AudioVisualizer == null || string.IsNullOrEmpty(_videoFileName))
+        // A layout without a waveform has no AudioVisualizer - the tools then read the cached
+        // peaks and shot changes themselves (#17481), generated here first if there are none.
+        if (string.IsNullOrEmpty(_videoFileName))
         {
             ShowVideoNotLoadedMessage();
+            return;
+        }
+
+        if (!await EnsureWavePeaksForToolAsync())
+        {
             return;
         }
 
         var lines = Subtitles.OrderBy(p => p.StartTime).ToList();
         var toolApply = BeginToolApply(Se.Language.Main.Menu.BeautifyTimeCodes);
         var viewModel = await ShowDialogAsync<BeautifyTimeCodesWindow, BeautifyTimeCodesViewModel>(
-            vm => { vm.Initialize(lines, AudioVisualizer, _videoFileName); });
+            vm => { vm.Initialize(lines, AudioVisualizer, _videoFileName, _audioTrack?.FfIndex ?? -1); });
 
         if (!viewModel.OkPressed)
         {
@@ -15692,9 +15756,16 @@ public partial class MainViewModel :
             return;
         }
 
-        if (AudioVisualizer == null || string.IsNullOrEmpty(_videoFileName))
+        // A layout without a waveform has no AudioVisualizer - the tools then read the cached
+        // peaks and shot changes themselves (#17481), generated here first if there are none.
+        if (string.IsNullOrEmpty(_videoFileName))
         {
             ShowVideoNotLoadedMessage();
+            return;
+        }
+
+        if (!await EnsureWavePeaksForToolAsync())
+        {
             return;
         }
 
@@ -15735,9 +15806,16 @@ public partial class MainViewModel :
             return;
         }
 
-        if (AudioVisualizer == null || string.IsNullOrEmpty(_videoFileName))
+        // A layout without a waveform has no AudioVisualizer - the tools then read the cached
+        // peaks and shot changes themselves (#17481), generated here first if there are none.
+        if (string.IsNullOrEmpty(_videoFileName))
         {
             ShowVideoNotLoadedMessage();
+            return;
+        }
+
+        if (!await EnsureWavePeaksForToolAsync())
+        {
             return;
         }
 
@@ -15751,7 +15829,7 @@ public partial class MainViewModel :
 
         var toolApply = BeginToolApply(Se.Language.Main.Menu.BeautifyTimeCodes);
         var viewModel = await ShowDialogAsync<BeautifyTimeCodesWindow, BeautifyTimeCodesViewModel>(
-            vm => { vm.Initialize(selectedItems, AudioVisualizer, _videoFileName); });
+            vm => { vm.Initialize(selectedItems, AudioVisualizer, _videoFileName, _audioTrack?.FfIndex ?? -1); });
 
         if (!viewModel.OkPressed)
         {
@@ -16366,8 +16444,7 @@ public partial class MainViewModel :
 
             if (!string.IsNullOrEmpty(_videoFileName))
             {
-                if (_oldGenerateSpectrogram == false && Se.Settings.Waveform.GenerateSpectrogram ||
-                    _oldSpectrogramStyle != Se.Settings.Waveform.SpectrogramStyle)
+                if (!_oldGenerateSpectrogram && Se.Settings.Waveform.GenerateSpectrogram)
                 {
                     SettingsViewModel.DeleteWaveformAndSpectrogramFiles();
 
@@ -16406,6 +16483,10 @@ public partial class MainViewModel :
                     // Like an audio track switch: extract again if auto-generate is on,
                     // otherwise show the click-to-generate hint.
                     ReloadWaveformForCurrentAudioTrack();
+                }
+                else if (_oldSpectrogramStyle != Se.Settings.Waveform.SpectrogramStyle)
+                {
+                    ReloadSpectrogramStyle();
                 }
 
                 _oldGenerateSpectrogram = Se.Settings.Waveform.GenerateSpectrogram;
@@ -16852,7 +16933,7 @@ public partial class MainViewModel :
         var vp = GetVideoPlayerControl();
         if (vp != null)
         {
-            vp.Position = subtitle.StartTime.TotalSeconds;
+            vp.SeekToSubtitleStart(subtitle.StartTime.TotalSeconds);
         }
     }
 
@@ -20484,10 +20565,14 @@ public partial class MainViewModel :
             ? StringComparison.Ordinal
             : StringComparison.OrdinalIgnoreCase;
 
+        // Whole word drops edge white space from the find text (and the matching edge from the
+        // replacement), so compare and splice with the same trimmed values the find used (#17499).
+        var searchText = FindService.TrimWholeWordSearch(result.SearchText, result.WholeWord, result.FindMode);
+
         // Bail if the search text changed since the last Find — the saved match
         // no longer corresponds to the current query (mirrors the regex path above,
         // which re-runs the regex against the current SearchText and bails on mismatch).
-        if (!string.Equals(matchText, result.SearchText, comparison))
+        if (!string.Equals(matchText, searchText, comparison))
         {
             newLine = line;
             return null;
@@ -20502,7 +20587,7 @@ public partial class MainViewModel :
             return null;
         }
 
-        var replacement = result.ReplaceText ?? string.Empty;
+        var replacement = FindService.TrimWholeWordReplace(result.SearchText, result.ReplaceText ?? string.Empty, result.WholeWord, result.FindMode) ?? string.Empty;
         newLine = line.Substring(0, matchIndex) + replacement + line.Substring(matchIndex + matchText.Length);
         return replacement.Length;
     }
@@ -20798,7 +20883,7 @@ public partial class MainViewModel :
                 var s = Subtitles.GetOrNull(index);
                 if (s != null)
                 {
-                    vp.Position = s.StartTime.TotalSeconds;
+                    vp.SeekToSubtitleStart(s.StartTime.TotalSeconds);
                     AudioVisualizerCenterOnPositionIfNeeded(s.StartTime.TotalSeconds);
                     _updateAudioVisualizer = true;
                 }
@@ -21373,7 +21458,7 @@ public partial class MainViewModel :
         }
 
         SelectAndScrollToRowCentered(idx);
-        vp.Position = Subtitles[idx].StartTime.TotalSeconds;
+        vp.SeekToSubtitleStart(Subtitles[idx].StartTime.TotalSeconds);
 
         if (AudioVisualizer != null && AudioVisualizer.WavePeaks != null)
         {
@@ -21400,7 +21485,7 @@ public partial class MainViewModel :
             return;
         }
 
-        vp.Position = Subtitles[idx].StartTime.TotalSeconds;
+        vp.SeekToSubtitleStart(Subtitles[idx].StartTime.TotalSeconds);
         SelectAndScrollToRowCentered(idx);
 
         if (AudioVisualizer != null && AudioVisualizer.WavePeaks != null)
@@ -21519,7 +21604,7 @@ public partial class MainViewModel :
             return;
         }
 
-        vp.Position = next.StartTime.TotalSeconds;
+        vp.SeekToSubtitleStart(next.StartTime.TotalSeconds);
         SelectAndScrollToRowCentered(idx);
         AudioVisualizerCenterOnPositionIfNeeded(next, next.StartTime.TotalSeconds);
         _updateAudioVisualizer = true;
@@ -21571,7 +21656,7 @@ public partial class MainViewModel :
             return;
         }
 
-        vp.Position = previous.StartTime.TotalSeconds;
+        vp.SeekToSubtitleStart(previous.StartTime.TotalSeconds);
         SelectAndScrollToRowCentered(idx);
         AudioVisualizerCenterOnPositionIfNeeded(previous, previous.StartTime.TotalSeconds);
         _updateAudioVisualizer = true;
@@ -22767,7 +22852,7 @@ public partial class MainViewModel :
             return;
         }
 
-        vp.Position = s.StartTime.TotalSeconds;
+        vp.SeekToSubtitleStart(s.StartTime.TotalSeconds);
 
         if (AudioVisualizer != null && AudioVisualizer.WavePeaks != null)
         {
@@ -23702,6 +23787,23 @@ public partial class MainViewModel :
         SelectedSpeed = Speeds.FirstOrDefault(p => p == "1.0x") ?? Speeds[2];
         AudioVisualizer.ZoomFactor = 1.0;
         AudioVisualizer.VerticalZoomFactor = 1.0;
+    }
+
+    [RelayCommand]
+    private void CycleWaveformDrawStyle()
+    {
+        var current = InitWaveform.GetWaveformDrawStyle(Se.Settings.Waveform.WaveformDrawStyle);
+        var styles = Enum.GetValues<WaveformDrawStyle>();
+        var next = styles[(Array.IndexOf(styles, current) + 1) % styles.Length];
+        Se.Settings.Waveform.WaveformDrawStyle = next.ToString();
+
+        if (AudioVisualizer != null)
+        {
+            AudioVisualizer.WaveformDrawStyle = next;
+            AudioVisualizer.InvalidateVisual();
+        }
+
+        ShowStatus(InitWaveform.GetWaveformDrawStyleName(next));
     }
 
     [RelayCommand]
@@ -28245,8 +28347,8 @@ public partial class MainViewModel :
         var s = SelectedSubtitle;
         if (s != null)
         {
-            vp.Position = s.StartTime.TotalSeconds;
-            Dispatcher.UIThread.Post(() => { vp.Position = s.StartTime.TotalSeconds; });
+            vp.SeekToSubtitleStart(s.StartTime.TotalSeconds);
+            Dispatcher.UIThread.Post(() => { vp.SeekToSubtitleStart(s.StartTime.TotalSeconds); });
             CenterAudioVisualizerOnCurrentVideoPosition();
         }
     }
@@ -30316,6 +30418,11 @@ public partial class MainViewModel :
             text = EncodingHelper.ForceCrLf(text);
         }
 
+        if (!await ConfirmEncodingCanSave(text, isAutoSave))
+        {
+            return false;
+        }
+
         try
         {
             if (SelectedEncoding.DisplayName == TextEncoding.Utf8WithBom)
@@ -30497,6 +30604,11 @@ public partial class MainViewModel :
             text = EncodingHelper.ForceCrLf(text);
         }
 
+        if (!await ConfirmEncodingCanSave(text, isAutoSave))
+        {
+            return false;
+        }
+
         try
         {
             if (SelectedEncoding.DisplayName == TextEncoding.Utf8WithBom)
@@ -30626,6 +30738,24 @@ public partial class MainViewModel :
         return AddVideoOffset(subtitle);
     }
 
+    /// <summary>
+    /// A copy of the original subtitle for the auto-backup, as a save would write it, with the
+    /// format and file name it is saved under - or null when there is nothing to back up: no
+    /// original, a read-only one (its file is never written, so it holds no unsaved work), or one
+    /// without any text. Before this only the translation was backed up, so unsaved edits to the
+    /// original were lost on a crash. Call on the UI thread: it reads the rows.
+    /// </summary>
+    internal (Subtitle Subtitle, SubtitleFormat Format, string? FileName)? GetAutoBackupOriginal()
+    {
+        if (!CanEditOriginal || _subtitleOriginal == null || IsOriginalTextAllBlank())
+        {
+            return null;
+        }
+
+        var format = _subtitleOriginal.OriginalFormat ?? SelectedSubtitleFormat;
+        return (new Subtitle(GetSaveSubtitleOriginal(), false), format, _subtitleFileNameOriginal);
+    }
+
     private static Subtitle AddVideoOffset(Subtitle subtitle)
     {
         var offsetMs = Se.Settings.General.CurrentVideoOffsetInMs;
@@ -30742,75 +30872,96 @@ public partial class MainViewModel :
         return _subtitleOriginal;
     }
 
+    private readonly WaveformOriginalCueBuilder _waveformOriginalCueBuilder = new();
+    private AudioVisualizer? _waveformOriginalCuesTarget;
+
     internal void UpdateWaveformOriginalSubtitleCues(AudioVisualizer audioVisualizer)
     {
         if (!ShowColumnOriginalText || !(Se.Settings.Waveform.ShowOriginalSubtitle || IsWaveformEditingOriginal) || _subtitleOriginal == null)
         {
             audioVisualizer.SetOriginalSubtitleCues(null);
+            _waveformOriginalCueBuilder.Invalidate();
             return;
         }
 
-        if (IsEditOriginalMode)
+        // This runs on every waveform update, including each keystroke in the text box, but the
+        // original cues rarely change - only hand them over (a copy plus a repaint) when they did,
+        // or when the waveform control is a different one than last time.
+        var changed = _waveformOriginalCueBuilder.Build(Subtitles, _subtitleOriginal, IsEditOriginalMode, IsOriginalReadOnly);
+        if (changed || !ReferenceEquals(_waveformOriginalCuesTarget, audioVisualizer))
         {
-            var editedCues = new List<WaveformOriginalSubtitleCue>();
-            foreach (var row in Subtitles)
-            {
-                if (row.ReferenceParagraphId != null || !string.IsNullOrEmpty(row.OriginalText))
-                {
-                    editedCues.Add(new WaveformOriginalSubtitleCue(
-                        row.EffectiveOriginalStartTime.TotalSeconds, row.EffectiveOriginalEndTime.TotalSeconds, row.OriginalText));
-                }
-            }
-
-            audioVisualizer.SetOriginalSubtitleCues(editedCues);
-            return;
+            audioVisualizer.SetOriginalSubtitleCues(_waveformOriginalCueBuilder.Cues);
+            _waveformOriginalCuesTarget = audioVisualizer;
         }
-
-        var rowsByReferenceId = new Dictionary<Guid, SubtitleLineViewModel>();
-        foreach (var row in Subtitles)
-        {
-            if (row.ReferenceParagraphId is { } id)
-            {
-                rowsByReferenceId[id] = row;
-            }
-        }
-
-        var cues = new List<WaveformOriginalSubtitleCue>(_subtitleOriginal.Paragraphs.Count);
-        foreach (var paragraph in _subtitleOriginal.Paragraphs)
-        {
-            var start = paragraph.StartTime.TotalSeconds;
-            var end = paragraph.EndTime.TotalSeconds;
-            var text = paragraph.Text;
-            if (paragraph.Id is { } id && rowsByReferenceId.TryGetValue(id, out var row))
-            {
-                text = row.OriginalText;
-                if (!IsOriginalReadOnly)
-                {
-                    start = row.EffectiveOriginalStartTime.TotalSeconds;
-                    end = row.EffectiveOriginalEndTime.TotalSeconds;
-                }
-            }
-
-            cues.Add(new WaveformOriginalSubtitleCue(start, end, text));
-        }
-
-        foreach (var row in Subtitles)
-        {
-            if (row.ReferenceParagraphId == null && !string.IsNullOrEmpty(row.OriginalText))
-            {
-                cues.Add(new WaveformOriginalSubtitleCue(
-                    row.EffectiveOriginalStartTime.TotalSeconds, row.EffectiveOriginalEndTime.TotalSeconds, row.OriginalText));
-            }
-        }
-
-        cues.Sort((a, b) => a.StartSeconds.CompareTo(b.StartSeconds));
-
-        audioVisualizer.SetOriginalSubtitleCues(cues);
     }
 
     /// <summary>
     /// Returns false if the user cancelled the save because some subtitles exceed the format's limits.
     /// </summary>
+    /// <summary>
+    /// Code page encodings (Windows-1250, 1252, ...) write the characters they lack as '?', so
+    /// warn before saving and offer UTF-8 instead (#17497, as SE 4 did). "Save as UTF-8" switches
+    /// <see cref="SelectedEncoding"/>, which the caller then writes with. Auto-save never opens a
+    /// dialog: it saves as-is and names the lost characters in the status bar.
+    /// Returns false when the user cancels.
+    /// </summary>
+    private async Task<bool> ConfirmEncodingCanSave(string text, bool isAutoSave)
+    {
+        if (!Se.Settings.General.ShowEncodingWarning || SelectedEncoding == null || SelectedEncoding.IsUtf8)
+        {
+            return true;
+        }
+
+        var lost = EncodingHelper.GetCharactersNotEncodable(text, SelectedEncoding.Encoding);
+        if (lost.Count == 0)
+        {
+            return true;
+        }
+
+        const int maxShown = 40;
+        var characters = string.Join(" ", lost.Take(maxShown)) + (lost.Count > maxShown ? " …" : string.Empty);
+        if (isAutoSave)
+        {
+            ShowStatus(string.Format(Se.Language.Main.AutoSaveCharactersLostXY, SelectedEncoding.DisplayName, characters));
+            return true;
+        }
+
+        if (Window == null)
+        {
+            return true;
+        }
+
+        var (choice, doNotAskAgain) = await MessageBox.ShowWithDoNotAskAgain(
+            Window,
+            Se.Language.Main.EncodingWarningTitle,
+            string.Format(Se.Language.Main.EncodingWarningCharactersLostXY, SelectedEncoding.DisplayName, characters),
+            Se.Language.Main.FormatLimitWarningDoNotShowAgain,
+            MessageBoxButtons.Cancel,
+            MessageBoxIcon.Warning,
+            custom1: Se.Language.Main.EncodingWarningSaveAsUtf8,
+            custom2: Se.Language.Main.FormatLimitWarningSaveAnyway);
+
+        if (choice is MessageBoxResult.Cancel or MessageBoxResult.None)
+        {
+            return false;
+        }
+
+        if (doNotAskAgain)
+        {
+            Se.Settings.General.ShowEncodingWarning = false;
+        }
+
+        if (choice == MessageBoxResult.Custom1)
+        {
+            var utf8Variant = Se.Settings.General.AutoConvertToUtf8WithoutBom
+                ? TextEncoding.Utf8WithoutBom
+                : TextEncoding.Utf8WithBom;
+            SelectedEncoding = Encodings.First(p => p.DisplayName == utf8Variant);
+        }
+
+        return true;
+    }
+
     private async Task<bool> ConfirmFormatLimitsBeforeSave(Subtitle subtitle, SubtitleFormat format)
     {
         if (!Se.Settings.General.ShowFormatLimitWarning || Window == null)
@@ -35963,7 +36114,7 @@ public partial class MainViewModel :
                         var vp = GetVideoPlayerControl();
                         if (idx.HasValue && idx >= 0 && item != null && vp != null)
                         {
-                            vp.Position = item.StartTime.TotalSeconds;
+                            vp.SeekToSubtitleStart(item.StartTime.TotalSeconds);
                             SelectAndScrollToRow(idx.Value);
                             if (AudioVisualizer != null &&
                                 (item.StartTime.TotalSeconds < AudioVisualizer.StartPositionSeconds ||
@@ -38755,7 +38906,7 @@ public partial class MainViewModel :
             var seconds = selectedItem.StartTime.TotalSeconds;
             if (Se.Settings.General.SubtitleDoubleClickAction == SubtitleDoubleClickActionType.GoToSubtitleOnly.ToString())
             {
-                vp.Position = seconds;
+                vp.SeekToSubtitleStart(seconds);
                 AudioVisualizerCenterOnPositionIfNeeded(selectedItem, seconds);
                 return;
             }
@@ -38772,7 +38923,7 @@ public partial class MainViewModel :
             if (Se.Settings.General.SubtitleDoubleClickAction == SubtitleDoubleClickActionType.GoToSubtitleAndPauseAndFocusTextBox.ToString())
             {
                 PauseVideoAndFreezePlayhead(vp);
-                vp.Position = seconds;
+                vp.SeekToSubtitleStart(seconds);
                 AudioVisualizerCenterOnPositionIfNeeded(selectedItem, seconds);
                 FocusEditTextBox();
                 return;
@@ -38825,7 +38976,7 @@ public partial class MainViewModel :
 
             // SubtitleDoubleClickActionType.GoToSubtitleAndPause
             PauseVideoAndFreezePlayhead(vp);
-            vp.Position = seconds;
+            vp.SeekToSubtitleStart(seconds);
             AudioVisualizerCenterOnPositionIfNeeded(selectedItem, seconds);
         }
     }
@@ -38971,14 +39122,14 @@ public partial class MainViewModel :
             if (Se.Settings.General.SubtitleSingleClickAction == SubtitleSingleClickActionType.GoToSubtitleAndPause.ToString())
             {
                 PauseVideoAndFreezePlayhead(vp);
-                vp.Position = seconds;
+                vp.SeekToSubtitleStart(seconds);
                 AudioVisualizerCenterOnPositionIfNeeded(selectedItem, seconds);
                 return;
             }
 
             if (Se.Settings.General.SubtitleSingleClickAction == SubtitleSingleClickActionType.GoToSubtitleAndSetVideoPosition.ToString())
             {
-                vp.Position = seconds;
+                vp.SeekToSubtitleStart(seconds);
                 AudioVisualizerCenterOnPositionIfNeeded(selectedItem, seconds);
                 return;
             }
@@ -38995,7 +39146,7 @@ public partial class MainViewModel :
             if (Se.Settings.General.SubtitleSingleClickAction == SubtitleSingleClickActionType.GoToSubtitleAndPauseAndFocusTextBox.ToString())
             {
                 PauseVideoAndFreezePlayhead(vp);
-                vp.Position = seconds;
+                vp.SeekToSubtitleStart(seconds);
                 AudioVisualizerCenterOnPositionIfNeeded(selectedItem, seconds);
                 FocusEditTextBox();
                 return;
@@ -39618,6 +39769,11 @@ public partial class MainViewModel :
     private void UpdateSkipEmptyLinesInLineCount()
     {
         var skip = SelectedSubtitleFormat is AdvancedSubStationAlpha or SubStationAlpha;
+
+        // Size tags ({\fs30}) are measured against the line's style for the pixel-width check
+        // (#17444); the header is read on demand as styles edits replace it.
+        SubtitleLineViewModel.AssaHeaderProvider = skip ? () => _subtitle?.Header : null;
+
         if (SubtitleLineViewModel.SkipEmptyLinesInLineCount == skip)
         {
             return;

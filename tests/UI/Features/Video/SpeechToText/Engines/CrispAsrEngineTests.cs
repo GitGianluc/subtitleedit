@@ -7,14 +7,20 @@ namespace UITests.Features.Video.SpeechToText.Engines;
 public class CrispAsrEngineTests
 {
     [Fact]
-    public void FreshSpeechToTextSettingsSelectParakeetUltraF16()
+    public void FreshSpeechToTextSettingsSelectCohereTranscribe2Q8()
     {
         var settings = new SeAudioToText();
         var engine = new CrispAsrEngine();
 
         Assert.True(engine.TrySelectBackendChoice(settings.WhisperChoice));
-        Assert.IsType<CrispAsrParakeet>(engine.SelectedBackend);
-        Assert.Equal("parakeet-ultra-f16.gguf", engine.Models[0].Name);
+        Assert.IsType<CrispAsrCohere>(engine.SelectedBackend);
+        Assert.Equal("cohere-transcribe-2-q8_0.gguf", engine.Models[0].Name);
+    }
+
+    [Fact]
+    public void NewCrispAsrEngineStartsOnCohere()
+    {
+        Assert.IsType<CrispAsrCohere>(new CrispAsrEngine().SelectedBackend);
     }
 
     [Theory]
@@ -26,6 +32,7 @@ public class CrispAsrEngineTests
     [InlineData(WhisperChoice.CrispAsrGigaAm, typeof(CrispAsrGigaAm), "gigaam")]
     [InlineData(WhisperChoice.CrispAsrVoxtral, typeof(CrispAsrVoxtral), "voxtral")]
     [InlineData(WhisperChoice.CrispAsrIndexEcho, typeof(CrispAsrIndexEcho), "index-echo")]
+    [InlineData(WhisperChoice.CrispAsrJais, typeof(CrispAsrJais), "jais-asr")]
     public void TrySelectBackendChoice_SelectsPersistedCrispBackendChoice(string choice, Type backendType, string backendName)
     {
         var engine = new CrispAsrEngine();
