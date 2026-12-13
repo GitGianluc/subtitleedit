@@ -569,12 +569,6 @@ public class SettingsPage : UserControl
                         .WithBindIsVisible(_vm, nameof(_vm.IsMsMode)),
                     MakeNumericUpDownInt(nameof(_vm.MinGapFrames), _vm.RuleValueChanged)
                         .WithBindIsVisible(_vm, nameof(_vm.UseFrameMode)),
-                    new TextBlock
-                    {
-                        VerticalAlignment = VerticalAlignment.Center,
-                        Opacity = 0.6,
-                        [!TextBlock.TextProperty] = new Binding(nameof(_vm.MinGapFramesAsMs)) { Source = _vm },
-                    }.WithBindIsVisible(_vm, nameof(_vm.UseFrameMode)),
                 }
             })
             {
@@ -631,6 +625,8 @@ public class SettingsPage : UserControl
                 [!ItemsControl.ItemsSourceProperty] = new Binding(nameof(_vm.TargetEncodingOptions)),
                 [!SelectingItemsControl.SelectedItemProperty] =
                     new Binding(nameof(_vm.SelectedTargetEncoding)) { Mode = BindingMode.TwoWay },
+                ItemTemplate = new FuncDataTemplate<string>((name, _) =>
+                    new TextBlock { Text = EncodingLabel(name) }),
             })
             {
                 // Search text only (#15945). EnglishLabel replaces the automatic English lookup, so
@@ -670,8 +666,8 @@ public class SettingsPage : UserControl
                 [!ItemsControl.ItemsSourceProperty] = new Binding(nameof(_vm.Encodings)),
                 [!SelectingItemsControl.SelectedItemProperty] =
                     new Binding(nameof(_vm.DefaultEncoding)) { Mode = BindingMode.TwoWay },
-                ItemTemplate = new FuncDataTemplate<FormatViewModel>((f, _) =>
-                    new TextBlock { Text = f?.Name }, true)
+                ItemTemplate = new FuncDataTemplate<TextEncoding>((encoding, _) =>
+                    new TextBlock { Text = EncodingLabel(encoding?.DisplayName) })
             }),
             new SettingsItem(Se.Language.Options.Settings.SubtitleGridEnterKeyAction, () => new ComboBox
             {
@@ -779,8 +775,6 @@ public class SettingsPage : UserControl
                 [!ItemsControl.ItemsSourceProperty] = new Binding(nameof(_vm.DefaultSubtitleFormats)),
                 [!SelectingItemsControl.SelectedItemProperty] =
                     new Binding(nameof(_vm.SelectedDefaultSubtitleFormat)) { Mode = BindingMode.TwoWay },
-                ItemTemplate = new FuncDataTemplate<FormatViewModel>((f, _) =>
-                    new TextBlock { Text = f?.Name }, true)
             }),
 
             new SettingsItem(Se.Language.Options.Settings.DefaultSaveAsFormat, () => new ComboBox
@@ -790,8 +784,8 @@ public class SettingsPage : UserControl
                 [!ItemsControl.ItemsSourceProperty] = new Binding(nameof(_vm.SaveSubtitleFormats)),
                 [!SelectingItemsControl.SelectedItemProperty] = new Binding(nameof(_vm.SelectedSaveSubtitleFormat))
                     { Mode = BindingMode.TwoWay },
-                ItemTemplate = new FuncDataTemplate<FormatViewModel>((f, _) =>
-                    new TextBlock { Text = f?.Name }, true)
+                ItemTemplate = new FuncDataTemplate<string>((name, _) =>
+                    new TextBlock { Text = name == "Auto" ? Se.Language.General.Auto : name }),
             }),
 
             new SettingsItem(Se.Language.Options.Settings.FavoriteSubtitleFormats, () => MakeFavoritesGrid(_vm)),
@@ -1278,9 +1272,9 @@ public class SettingsPage : UserControl
                     UiUtil.MakeLabel(Se.Language.General.RequiresRestart).WithMarginLeft(5).WithOpacity(0.6),
                 }
             }),
-            new SettingsItem(Se.Language.Options.Settings.UiFont, () => UiUtil.MakeComboBox(_vm.FontNames, _vm, nameof(_vm.SelectedFontName))),
+            new SettingsItem(Se.Language.Options.Settings.UiFont, () => MakeFontComboBox(nameof(_vm.SelectedFontName))),
             new SettingsItem(Se.Language.Options.Settings.SubtitleTextBoxAndGridFontName,
-                () => UiUtil.MakeComboBox(_vm.FontNames, _vm, nameof(_vm.SubtitleTextBoxAndGridFontName))),
+                () => MakeFontComboBox(nameof(_vm.SubtitleTextBoxAndGridFontName))),
             MakeNumericSetting(Se.Language.Options.Settings.SubtitleGridFontSize, nameof(_vm.SubtitleGridFontSize)),
             MakeCheckboxSetting(Se.Language.Options.Settings.SubtitleGridTextSingleLine, nameof(_vm.SubtitleGridTextSingleLine)),
             new SettingsItem(Se.Language.Options.Settings.SubtitleGridTextSingleLineSeparator,
@@ -1563,6 +1557,22 @@ public class SettingsPage : UserControl
         return button;
     }
 
+    private ComboBox MakeFontComboBox(string selectedFontProperty)
+    {
+        var comboBox = UiUtil.MakeComboBox(_vm.FontNames, _vm, selectedFontProperty);
+        // Localize only the display text so the stored font values stay language-independent.
+        comboBox.ItemTemplate = new FuncDataTemplate<string>((font, _) => new TextBlock
+        {
+            Text = font switch
+            {
+                "Default" => Se.Language.General.Default,
+                "System Font" => Se.Language.General.System,
+                _ => font,
+            },
+        });
+        return comboBox;
+    }
+
     private Control MakeMpvPreviewSettings(SettingsViewModel vm)
     {
         var labelFontName = SettingsChrome.MakeLabel(Se.Language.General.FontName);
@@ -1586,9 +1596,13 @@ public class SettingsPage : UserControl
         var switchUsePositionFromFile = SettingsChrome.MakeSwitchRow(
             EditorChrome.MakeSwitch(nameof(vm.MpvPreviewUsePositionFromFile), null, vm), Se.Language.Options.Settings.UsePositionFromSubtitleFile);
 
-        var labelMargin = SettingsChrome.MakeLabel(Se.Language.General.Margin);
-        var numericUpDownMargin = UiUtil.MakeNumericUpDownOneDecimal(0, 1000, 130, vm, nameof(vm.MpvPreviewMargin)).WithLabeledBy(labelMargin);
+        var labelMargin = SettingsChrome.MakeLabel($"{Se.Language.General.Margin} ({Se.Language.General.Vertical})");
+        var numericUpDownMargin = UiUtil.MakeNumericUpDownOneDecimal(0, 1000, 130, vm, nameof(vm.MpvPreviewMarginVertical)).WithLabeledBy(labelMargin);
         numericUpDownMargin.Increment = 1;
+
+        var labelMarginHorizontal = SettingsChrome.MakeLabel($"{Se.Language.General.Margin} ({Se.Language.General.Horizontal})");
+        var numericUpDownMarginHorizontal = UiUtil.MakeNumericUpDownOneDecimal(0, 1000, 130, vm, nameof(vm.MpvPreviewMarginHorizontal)).WithLabeledBy(labelMarginHorizontal);
+        numericUpDownMarginHorizontal.Increment = 1;
 
         var switchMarginIsPartOfSubtitleArea = SettingsChrome.MakeSwitchRow(
             EditorChrome.MakeSwitch(nameof(vm.MpvPreviewMarginIsPartOfSubtitleArea), null, vm), Se.Language.Options.Settings.MarginIsPartOfSubtitleArea);
@@ -1626,7 +1640,7 @@ public class SettingsPage : UserControl
             ColumnSpacing = 12,
             RowSpacing = 6,
         };
-        for (var i = 0; i < 14; i++)
+        for (var i = 0; i < 15; i++)
         {
             grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Auto) });
         }
@@ -1650,25 +1664,28 @@ public class SettingsPage : UserControl
         grid.Add(labelMargin, 6);
         grid.Add(numericUpDownMargin, 6, 1);
 
-        grid.Add(switchMarginIsPartOfSubtitleArea, 7, 0, 1, 2);
+        grid.Add(labelMarginHorizontal, 7);
+        grid.Add(numericUpDownMarginHorizontal, 7, 1);
 
-        grid.Add(labelColorPrimary, 8);
-        grid.Add(colorPickerPrimary, 8, 1);
+        grid.Add(switchMarginIsPartOfSubtitleArea, 8, 0, 1, 2);
 
-        grid.Add(labelColorOutline, 9);
-        grid.Add(colorPickerOutline, 9, 1);
+        grid.Add(labelColorPrimary, 9);
+        grid.Add(colorPickerPrimary, 9, 1);
 
-        grid.Add(labelColorShadow, 10);
-        grid.Add(colorPickerShadow, 10, 1);
+        grid.Add(labelColorOutline, 10);
+        grid.Add(colorPickerOutline, 10, 1);
 
-        grid.Add(labelBorderStyle, 11);
-        grid.Add(comboBoxBorderType, 11, 1);
+        grid.Add(labelColorShadow, 11);
+        grid.Add(colorPickerShadow, 11, 1);
 
-        grid.Add(labelOutlineWidth, 12);
-        grid.Add(numericUpDownOutlineWidth, 12, 1);
+        grid.Add(labelBorderStyle, 12);
+        grid.Add(comboBoxBorderType, 12, 1);
 
-        grid.Add(labelShadowWidth, 13);
-        grid.Add(numericUpDownShadowWidth, 13, 1);
+        grid.Add(labelOutlineWidth, 13);
+        grid.Add(numericUpDownOutlineWidth, 13, 1);
+
+        grid.Add(labelShadowWidth, 14);
+        grid.Add(numericUpDownShadowWidth, 14, 1);
 
         foreach (var child in grid.Children)
         {
@@ -1772,12 +1789,25 @@ public class SettingsPage : UserControl
         return comboBoxDialogStyle;
     }
 
+    // Settings store the original encoding names, including the two UTF-8 variants.
+    private static string? EncodingLabel(string? name)
+    {
+        if (name == TextEncoding.Utf8WithBom)
+        {
+            return Se.Language.Options.Settings.Utf8WithBom;
+        }
+
+        return name == TextEncoding.Utf8WithoutBom ? Se.Language.Options.Settings.Utf8WithoutBom : name;
+    }
+
     private ComboBox MakeProfileComboBox()
     {
         var comboBoxProfile = new ComboBox
         {
             Width = 250,
             DataContext = _vm,
+            ItemTemplate = new FuncDataTemplate<string>((name, _) =>
+                new TextBlock { Text = name == "Default" ? Se.Language.General.Default : name }),
             [!ItemsControl.ItemsSourceProperty] = new Binding(nameof(_vm.Profiles)),
             [!SelectingItemsControl.SelectedItemProperty] = new Binding(nameof(_vm.SelectedProfile)) { Mode = BindingMode.TwoWay }
         };

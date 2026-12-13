@@ -7,6 +7,7 @@ using CommunityToolkit.Mvvm.Input;
 using Nikse.SubtitleEdit.UiLogic.AudioToText;
 using Nikse.SubtitleEdit.Core.Common;
 using Nikse.SubtitleEdit.Core.SubtitleFormats;
+using Nikse.SubtitleEdit.Features.Edit.MultipleReplace;
 using Nikse.SubtitleEdit.Features.Shared;
 using Nikse.SubtitleEdit.Features.Shared.GetAudioClips;
 using Nikse.SubtitleEdit.Features.Shared.PromptFilesSaved;
@@ -474,6 +475,11 @@ public partial class SpeechToTextViewModel : ObservableObject
 
         Parameters = GetEffectiveSelectedEngine().CommandLineParameter;
 
+        // The language picked above came from Engines[0]'s list, not the restored engine's: when
+        // that first engine lacks the remembered language (CrispASR/Cohere has no Latvian), it fell
+        // to English, EngineChanged kept it as the "in-session choice" and saved it over the
+        // remembered one (#17613). Let EngineChanged restore the saved code against the real list.
+        SelectedLanguage = null;
         EngineChanged();
     }
 
@@ -1121,7 +1127,7 @@ public partial class SpeechToTextViewModel : ObservableObject
     /// was the crispasr v0.8.29 GPU packages, built with AVX-512 against a CI runner that had it
     /// (CrispASR #374) - every CPU without AVX-512 got this on the CUDA/Vulkan build while the CPU
     /// build ran fine, so naming the installed package is most of the answer. That build flaw is
-    /// fixed from v0.8.30 (SE now pins v0.8.58), but the message still earns its keep: a pre-AVX2 CPU
+    /// fixed from v0.8.30 (SE now pins v0.8.59), but the message still earns its keep: a pre-AVX2 CPU
     /// hits the same silent death on the AVX2 CPU package, and an install predating the pin bump
     /// keeps the broken GPU binary until the user downloads the engine again.
     /// </summary>
@@ -2508,6 +2514,8 @@ public partial class SpeechToTextViewModel : ObservableObject
 
         if (string.IsNullOrWhiteSpace(languageCode))
         {
+            // Multiple replace needs no language - the user's corrections still apply.
+            ApplyMultipleReplace(transcript);
             return transcript;
         }
 
@@ -2557,6 +2565,10 @@ public partial class SpeechToTextViewModel : ObservableObject
         _qualityReport = postProcessor.QualityReport;
         LogToConsole(_qualityReport.ToLogString());
 
+        // Before Fix common errors, so the user's corrections (product names, terms) are in place
+        // when the casing/punctuation rules run.
+        ApplyMultipleReplace(transcript);
+
         if (DoPostProcessing && settings.WhisperPostProcessingFixCommonErrors)
         {
             var fceLanguage = DoTranslateToEnglish ? "en" : languageCode;
@@ -2565,6 +2577,21 @@ public partial class SpeechToTextViewModel : ObservableObject
         }
 
         return transcript;
+    }
+
+    /// <summary>
+    /// Runs the saved Multiple replace rules on the transcript when that post-processing option is
+    /// on (#17588) - text only, timings untouched.
+    /// </summary>
+    private void ApplyMultipleReplace(Subtitle transcript)
+    {
+        if (!DoPostProcessing || !Se.Settings.Tools.AudioToText.WhisperPostProcessingMultipleReplace)
+        {
+            return;
+        }
+
+        var changedLines = new MultipleReplaceApplier("Speech-to-text, multiple replace").Apply(transcript);
+        LogToConsole($"{Se.Language.General.MultipleReplace}: {changedLines}");
     }
 
     /// <summary>
@@ -3897,6 +3924,7 @@ public partial class SpeechToTextViewModel : ObservableObject
                 viewModal.ChangeUnderlineToColorColor = Se.Settings.Tools.AudioToText.WhisperPostProcessingChangeUnderlineToColorColor.FromHexToColor();
                 viewModal.FixCommonErrors = Se.Settings.Tools.AudioToText.WhisperPostProcessingFixCommonErrors;
                 viewModal.SetFixCommonErrorsProfile(Se.Settings.Tools.AudioToText.WhisperPostProcessingFixCommonErrorsProfile);
+                viewModal.MultipleReplace = Se.Settings.Tools.AudioToText.WhisperPostProcessingMultipleReplace;
             });
 
         if (vm.OkPressed)
@@ -3915,6 +3943,7 @@ public partial class SpeechToTextViewModel : ObservableObject
             Se.Settings.Tools.AudioToText.WhisperPostProcessingChangeUnderlineToColorColor = vm.ChangeUnderlineToColorColor.FromColorToHex();
             Se.Settings.Tools.AudioToText.WhisperPostProcessingFixCommonErrors = vm.FixCommonErrors;
             Se.Settings.Tools.AudioToText.WhisperPostProcessingFixCommonErrorsProfile = vm.SelectedFixCommonErrorsProfile ?? string.Empty;
+            Se.Settings.Tools.AudioToText.WhisperPostProcessingMultipleReplace = vm.MultipleReplace;
         }
     }
 

@@ -3,10 +3,13 @@ using Avalonia.Input;
 using Avalonia.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Nikse.SubtitleEdit.Core.Common;
+using Nikse.SubtitleEdit.Features.Edit.MultipleReplace;
 using Nikse.SubtitleEdit.Logic;
 using Nikse.SubtitleEdit.Logic.Config;
 using System.Collections.ObjectModel;
 using System.Linq;
+using System.Threading.Tasks;
 
 namespace Nikse.SubtitleEdit.Features.Video.SpeechToText;
 
@@ -26,6 +29,9 @@ public partial class SpeechToTextPostProcessingViewModel : ObservableObject
     [ObservableProperty] private bool _fixCommonErrors;
     [ObservableProperty] private ObservableCollection<string> _fixCommonErrorsProfiles;
     [ObservableProperty] private string? _selectedFixCommonErrorsProfile;
+    [ObservableProperty] private bool _multipleReplace;
+
+    private readonly IWindowService _windowService;
 
     public Window? Window { get; set; }
 
@@ -33,6 +39,7 @@ public partial class SpeechToTextPostProcessingViewModel : ObservableObject
 
     public SpeechToTextPostProcessingViewModel(IWindowService windowService)
     {
+        _windowService = windowService;
         FixCommonErrorsProfiles = new ObservableCollection<string>(
             Se.Settings.Tools.FixCommonErrors.Profiles.Select(p => p.ProfileName));
     }
@@ -47,6 +54,22 @@ public partial class SpeechToTextPostProcessingViewModel : ObservableObject
             FixCommonErrorsProfiles.FirstOrDefault(p => p == profileName) ??
             FixCommonErrorsProfiles.FirstOrDefault(p => p == Se.Settings.Tools.FixCommonErrors.LastProfileName) ??
             FixCommonErrorsProfiles.FirstOrDefault();
+    }
+
+    /// <summary>
+    /// Opens Multiple replace to view/edit the saved rules the post-processing option runs
+    /// (same as the Batch convert settings button); the dialog saves the rules itself.
+    /// </summary>
+    [RelayCommand]
+    private async Task ShowMultipleReplace()
+    {
+        if (Window == null)
+        {
+            return;
+        }
+
+        await _windowService.ShowDialogAsync<MultipleReplaceWindow, MultipleReplaceViewModel>(Window,
+            vm => { vm.Initialize(new Subtitle()); });
     }
 
     [RelayCommand]

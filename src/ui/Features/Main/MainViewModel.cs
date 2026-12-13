@@ -1,6 +1,7 @@
 ﻿using Nikse.SubtitleEdit.UiLogic.Export;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Controls.Primitives;
 using Avalonia.Data;
@@ -134,6 +135,7 @@ using Nikse.SubtitleEdit.Features.Sync.ChangeFrameRate;
 using Nikse.SubtitleEdit.Features.Sync.ChangeSpeed;
 using Nikse.SubtitleEdit.Features.Sync.PointSync;
 using Nikse.SubtitleEdit.Features.Sync.PointSyncViaOther;
+using Nikse.SubtitleEdit.Features.Sync.TwoPointSync;
 using Nikse.SubtitleEdit.Features.Sync.VisualSync;
 using Nikse.SubtitleEdit.Features.Tools.AdjustDuration;
 using Nikse.SubtitleEdit.Features.Tools.ApplyDurationLimits;
@@ -1648,6 +1650,12 @@ public partial class MainViewModel :
         }
 
         Window.Close();
+    }
+
+    [RelayCommand]
+    private void CommandQuitApplication()
+    {
+        MainWindowFactory.CloseAllMainWindows();
     }
 
     [RelayCommand]
@@ -14922,6 +14930,30 @@ public partial class MainViewModel :
     }
 
     [RelayCommand]
+    private async Task ShowTwoPointSync()
+    {
+        if (Window == null)
+        {
+            return;
+        }
+
+        if (Subtitles.Count < 2)
+        {
+            await MessageBox.Show(Window, Se.Language.Sync.TwoPointSync, Se.Language.Sync.NeedTwoLines);
+            return;
+        }
+
+        var toolApply = BeginToolApply(Se.Language.Sync.TwoPointSync);
+        var before = CaptureGridPosition();
+        var dialog = await ShowDialogAsync<TwoPointSyncWindow, TwoPointSyncViewModel>(vm =>
+            vm.Initialize(Subtitles.Select(line => new SubtitleLineViewModel(line)).ToList()));
+        if (dialog.Result is { } result)
+        {
+            EndToolApply(toolApply, () => ApplyDialogRows(result, before));
+        }
+    }
+
+    [RelayCommand]
     private async Task ShowVisualSync()
     {
         if (Window == null)
@@ -15287,20 +15319,8 @@ public partial class MainViewModel :
                 }
             }
 
-            var lastDot = nameWithoutExt.LastIndexOf('.');
-            if (lastDot > 0)
-            {
-                var possibleCode = nameWithoutExt.Substring(lastDot + 1);
-                if ((possibleCode.Length == 2 || possibleCode.Length == 3) &&
-                    Iso639Dash2LanguageCode.List.Any(l =>
-                        possibleCode.Equals(l.TwoLetterCode, StringComparison.OrdinalIgnoreCase) ||
-                        possibleCode.Equals(l.ThreeLetterCode, StringComparison.OrdinalIgnoreCase)))
-                {
-                    nameWithoutExt = nameWithoutExt.Substring(0, lastDot);
-                }
-            }
-
-            var translatedFileName = Path.Combine(directory, nameWithoutExt + "." + targetLanguageCode + extension);
+            var name = SubtitleFileNameLanguage.Parse(nameWithoutExt);
+            var translatedFileName = Path.Combine(directory, name.ForTranslation(targetLanguageCode) + extension);
 
             // A source file that already carries the target language code ("movie.nl.srt"
             // translated to Dutch) would keep its name here, and saving writes both the
@@ -20098,7 +20118,9 @@ public partial class MainViewModel :
     [RelayCommand]
     private async Task ShowRestoreAutoBackup()
     {
-        var viewModel = await ShowDialogAsync<RestoreAutoBackupWindow, RestoreAutoBackupViewModel>();
+        var current = IsEmpty ? null : new Subtitle(GetSaveSubtitle(), false);
+        var viewModel = await ShowDialogAsync<RestoreAutoBackupWindow, RestoreAutoBackupViewModel>(
+            vm => vm.InitializePreview(current));
 
         if (viewModel.OkPressed && !string.IsNullOrEmpty(viewModel.RestoreFileName))
         {
@@ -27662,7 +27684,7 @@ public partial class MainViewModel :
             _opening = true;
             _openingFileName = fileName;
 
-            if (FileUtil.IsMatroskaFileFast(fileName) && FileUtil.IsMatroskaFile(fileName))
+            if (ext is ".mkv" or ".mks" or ".webm" or ".mka" || FileUtil.IsMatroskaFileFast(fileName))
             {
                 if (await ImportSubtitleFromMatroskaFile(fileName, videoFileName, skipLoadVideo))
                 {
@@ -29482,6 +29504,12 @@ public partial class MainViewModel :
     private async Task<bool> ImportSubtitleFromMatroskaFile(string fileName, string? videoFileName, bool skipLoadVideo = false)
     {
         var matroska = new MatroskaFile(fileName);
+        if (!matroska.IsValid)
+        {
+            matroska.Dispose();
+            return false;
+        }
+
         var subtitleList = matroska.GetTracks(true);
         if (subtitleList.Count == 0)
         {
@@ -30454,6 +30482,8 @@ public partial class MainViewModel :
         return await SaveSubtitleOriginal();
     }
 
+    private readonly SubtitleFileWriter _subtitleFileWriter = new();
+
     private async Task<bool> SaveSubtitle(bool isAutoSave = false)
     {
         if (Subtitles == null || !Subtitles.Any())
@@ -30513,10 +30543,9 @@ public partial class MainViewModel :
 
         var subtitleToSave = GetSaveSubtitle();
 
-        // Formats with hard limits (SCC: 32 chars x 4 lines) silently re-wrap/truncate anything
-        // that does not fit, so the saved file stops matching the grid. Warn first - but never
-        // from the auto-save timer, which must not pop modal dialogs.
-        if (!isAutoSave && !await ConfirmFormatLimitsBeforeSave(subtitleToSave, SelectedSubtitleFormat))
+        // The timer must never open the manual "Save anyway" dialog.
+        if (isAutoSave ? BlockLossyAutoSave(subtitleToSave, SelectedSubtitleFormat, false)
+                       : !await ConfirmFormatLimitsBeforeSave(subtitleToSave, SelectedSubtitleFormat))
         {
             return false;
         }
@@ -30533,24 +30562,18 @@ public partial class MainViewModel :
             return false;
         }
 
+        // The user can keep editing while the write is pending. Only mark the written version clean.
+        var savedHash = GetFastHash();
+        var fileName = _subtitleFileName;
+        var document = _subtitle;
+        var format = SelectedSubtitleFormat;
         try
         {
-            if (SelectedEncoding.DisplayName == TextEncoding.Utf8WithBom)
-            {
-                await File.WriteAllTextAsync(_subtitleFileName, text, new UTF8Encoding(true));
-            }
-            else if (SelectedEncoding.DisplayName == TextEncoding.Utf8WithoutBom)
-            {
-                await File.WriteAllTextAsync(_subtitleFileName, text, new UTF8Encoding(false));
-            }
-            else
-            {
-                await File.WriteAllTextAsync(_subtitleFileName, text, SelectedEncoding.Encoding);
-            }
+            await _subtitleFileWriter.WriteTextAsync(fileName, text, SelectedEncoding);
         }
         catch (Exception ex)
         {
-            var message = string.Format(Se.Language.General.CouldNotSaveFileXErrorY, _subtitleFileName, ex.Message);
+            var message = string.Format(Se.Language.General.CouldNotSaveFileXErrorY, fileName, ex.Message);
             if (isAutoSave)
             {
                 // Don't spam modal error dialogs on a timer; surface it in the status bar instead.
@@ -30563,11 +30586,14 @@ public partial class MainViewModel :
             return false;
         }
 
-        _changeSubtitleHash = GetFastHash();
-        _lastOpenSaveFormat = SelectedSubtitleFormat;
-        RememberSubtitleFileStamp();
+        if (ReferenceEquals(document, _subtitle) && fileName == _subtitleFileName)
+        {
+            _changeSubtitleHash = savedHash;
+            _lastOpenSaveFormat = format;
+            RememberSubtitleFileStamp();
+        }
 
-        new SubtitleMarksPersistence(GetSaveSubtitle(), _subtitleFileName).Save();
+        new SubtitleMarksPersistence(subtitleToSave, fileName).Save();
 
         return true;
     }
@@ -30602,24 +30628,18 @@ public partial class MainViewModel :
             return false;
         }
 
+        var document = _subtitle;
+        var format = SelectedSubtitleFormat;
+        var subtitleToSave = GetSaveSubtitle();
+        if (isAutoSave && BlockLossyAutoSave(subtitleToSave, format, false))
+        {
+            return false;
+        }
+
+        var savedHash = GetFastHash();
         try
         {
-            // EBU STL needs a UI helper to resolve its header; reuse the same one as File > Export.
-            if (binaryFormat is Ebu)
-            {
-                Ebu.EbuUiHelper ??= new UiEbuSaveHelper();
-            }
-
-            // The format combo holds its own Pac instance with no code page - write a PAC with
-            // the code page(s) it was opened with (a Greek PAC was saved as Latin, all "?").
-            if (binaryFormat.GetType() == typeof(Pac) && _subtitle.OriginalFormat is Pac loadedPac &&
-                loadedPac.GetType() == typeof(Pac) && loadedPac.CodePage >= 0)
-            {
-                binaryFormat = new Pac { CodePage = loadedPac.CodePage, SecondaryCodePage = loadedPac.LoadedSecondaryCodePage };
-            }
-
-            using var ms = new MemoryStream();
-            if (!binaryFormat.Save(fileName, ms, GetSaveSubtitle(), batchMode: true))
+            if (!await _subtitleFileWriter.WriteBinaryAsync(fileName, subtitleToSave, binaryFormat, _subtitle.OriginalFormat))
             {
                 if (!isAutoSave)
                 {
@@ -30628,12 +30648,10 @@ public partial class MainViewModel :
 
                 return false;
             }
-
-            await File.WriteAllBytesAsync(fileName, ms.ToArray());
         }
         catch (Exception ex)
         {
-            var message = string.Format(Se.Language.General.CouldNotSaveFileXErrorY, _subtitleFileName, ex.Message);
+            var message = string.Format(Se.Language.General.CouldNotSaveFileXErrorY, fileName, ex.Message);
             if (isAutoSave)
             {
                 ShowStatus(message);
@@ -30644,11 +30662,14 @@ public partial class MainViewModel :
             return false;
         }
 
-        _changeSubtitleHash = GetFastHash();
-        _lastOpenSaveFormat = SelectedSubtitleFormat;
-        RememberSubtitleFileStamp();
+        if (ReferenceEquals(document, _subtitle) && fileName == _subtitleFileName)
+        {
+            _changeSubtitleHash = savedHash;
+            _lastOpenSaveFormat = format;
+            RememberSubtitleFileStamp();
+        }
 
-        new SubtitleMarksPersistence(GetSaveSubtitle(), _subtitleFileName).Save();
+        new SubtitleMarksPersistence(subtitleToSave, fileName).Save();
 
         return true;
     }
@@ -30708,6 +30729,11 @@ public partial class MainViewModel :
 
         var originalFormat = _subtitleOriginal?.OriginalFormat ?? SelectedSubtitleFormat;
         var originalSubtitle = GetSaveSubtitleOriginal();
+        if (isAutoSave && BlockLossyAutoSave(originalSubtitle, originalFormat, true))
+        {
+            return false;
+        }
+
         var text = originalSubtitle.ToText(originalFormat);
         if (Se.Settings.General.ForceCrLfOnSave)
         {
@@ -30719,24 +30745,17 @@ public partial class MainViewModel :
             return false;
         }
 
+        // The user can keep editing while the write is pending. Only mark the written version clean.
+        var savedHash = GetFastHashOriginal();
+        var fileName = _subtitleFileNameOriginal;
+        var document = _subtitleOriginal;
         try
         {
-            if (SelectedEncoding.DisplayName == TextEncoding.Utf8WithBom)
-            {
-                await File.WriteAllTextAsync(_subtitleFileNameOriginal, text, new UTF8Encoding(true));
-            }
-            else if (SelectedEncoding.DisplayName == TextEncoding.Utf8WithoutBom)
-            {
-                await File.WriteAllTextAsync(_subtitleFileNameOriginal, text, new UTF8Encoding(false));
-            }
-            else
-            {
-                await File.WriteAllTextAsync(_subtitleFileNameOriginal, text, SelectedEncoding.Encoding);
-            }
+            await _subtitleFileWriter.WriteTextAsync(fileName, text, SelectedEncoding);
         }
         catch (Exception ex)
         {
-            var message = string.Format(Se.Language.General.CouldNotSaveFileXErrorY, _subtitleFileNameOriginal, ex.Message);
+            var message = string.Format(Se.Language.General.CouldNotSaveFileXErrorY, fileName, ex.Message);
             if (isAutoSave)
             {
                 ShowStatus(message);
@@ -30748,7 +30767,11 @@ public partial class MainViewModel :
             return false;
         }
 
-        _changeSubtitleHashOriginal = GetFastHashOriginal();
+        if (ReferenceEquals(document, _subtitleOriginal) && fileName == _subtitleFileNameOriginal)
+        {
+            _changeSubtitleHashOriginal = savedHash;
+        }
+
         return true;
     }
 
@@ -31145,12 +31168,11 @@ public partial class MainViewModel :
 
         // A name taken from the video drops the language tag of the loaded "movie.da.ass", so
         // converting it to SubRip suggested "movie.srt" instead of "movie.da.srt" (#15530).
-        if (string.IsNullOrEmpty(_saveAsFileNameSuggestion) && !string.IsNullOrEmpty(_subtitleFileName))
-        {
-            newFileName = KeepSubtitleLanguageSuffix(newFileName, GetFileNameWithoutExtension(_subtitleFileName), Se.Settings.General.SaveAsAppendLanguageCode);
-        }
-
-        newFileName = AppendLanguageCodeToFileName(newFileName, GetUpdateSubtitle());
+        var sourceStem = string.IsNullOrEmpty(_saveAsFileNameSuggestion) && !string.IsNullOrEmpty(_subtitleFileName)
+            ? GetFileNameWithoutExtension(_subtitleFileName)
+            : string.Empty;
+        newFileName = KeepSubtitleLanguageSuffix(newFileName, sourceStem, Se.Settings.General.SaveAsAppendLanguageCode);
+        newFileName = AppendLanguageCodeToFileName(newFileName, GetUpdateSubtitle(), sourceStem);
 
         newFileName = ApplyDefaultSaveLocation(newFileName);
 
@@ -31307,30 +31329,22 @@ public partial class MainViewModel :
         }
 
         // Compared by file name: the subtitle may sit in another folder than the video.
-        var prefix = Path.GetFileName(suggestion) + ".";
+        var videoName = Path.GetFileName(suggestion);
         var subtitleName = Path.GetFileName(subtitleFileNameWithoutExtension);
-        if (prefix.Length == 1 ||
-            !subtitleName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ||
-            subtitleName.Length == prefix.Length)
+        if (videoName.Length == 0 || !subtitleName.StartsWith(videoName, StringComparison.OrdinalIgnoreCase) ||
+            subtitleName.Length <= videoName.Length)
         {
             return suggestion;
         }
 
-        var suffix = subtitleName.Substring(prefix.Length);
-        var token = suffix.Split('.')[0];
-        var dash = token.IndexOfAny(new[] { '-', '_' });
-        if (dash > 0)
-        {
-            token = token.Substring(0, dash); // "pt-BR", "zh_Hans"
-        }
-
-        var isLanguage = Iso639Dash2LanguageCode.List.Any(l =>
-            string.Equals(l.TwoLetterCode, token, StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(l.ThreeLetterCode, token, StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(l.BibliographicCode, token, StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(l.EnglishName, token, StringComparison.OrdinalIgnoreCase));
-
-        return isLanguage ? suggestion + "." + suffix : suggestion;
+        // Match the first tag after the known video name, keeping any further labels verbatim.
+        var suffix = subtitleName.Substring(videoName.Length);
+        var nextDot = suffix.IndexOf('.', 1);
+        var firstTag = nextDot < 0 ? subtitleName : subtitleName.Substring(0, videoName.Length + nextDot);
+        var parsed = SubtitleFileNameLanguage.Parse(firstTag, includeEnglishNames: true, baseNameLength: videoName.Length);
+        return parsed.Language.Length > 0 && parsed.BaseName.Equals(videoName, StringComparison.OrdinalIgnoreCase)
+            ? suggestion + suffix
+            : suggestion;
     }
 
     private string GetFileNameWithoutExtension(string fileName)
@@ -35457,6 +35471,9 @@ public partial class MainViewModel :
             SubtitleGrid?.Focus();
         });
 
+        // Keep scrolling suppressed through the deferred focus restoration above.
+        SubtitleGrid?.SuppressFocusScrollDuringActivation();
+
         // Back from another program - pick up edits it made to the open subtitle file (#15828).
         Dispatcher.UIThread.Post(async void () =>
         {
@@ -35607,6 +35624,15 @@ public partial class MainViewModel :
             var edge = key == Key.Left ? box.SelectionEnd : box.SelectionStart;
             box.ClearSelection();
             box.CaretIndex = Math.Clamp(edge, 0, text.Length);
+            // Shift+Arrow can move only the presenter. Collapsing back to the anchor
+            // leaves CaretIndex unchanged, so its template binding won't refresh (#17559).
+            if (box.TextControl is TextBox textBox &&
+                textBox.FindDescendantOfType<TextPresenter>() is { } presenter &&
+                presenter.CaretIndex != box.CaretIndex)
+            {
+                presenter.SetCurrentValue(TextPresenter.CaretIndexProperty, box.CaretIndex);
+            }
+
             _rtlSelectionAnchor = -1;
             _rtlSelectionCaret = -1;
             e.Handled = true;
@@ -35671,7 +35697,18 @@ public partial class MainViewModel :
             }
 
             anchor = Math.Clamp(anchor, 0, text.Length);
-            box.Select(Math.Min(anchor, target), Math.Abs(target - anchor));
+            // Avalonia continues Shift+Arrow from SelectionEnd. Keep the moving end at
+            // target even for a backward selection, or Shift+Left grows it (#17559).
+            if (box is TextBoxWrapper)
+            {
+                box.Select(anchor, target - anchor);
+            }
+            else
+            {
+                // The syntax editor only accepts non-negative lengths.
+                box.Select(Math.Min(anchor, target), Math.Abs(target - anchor));
+            }
+
             _rtlSelectionAnchor = anchor;
             _rtlSelectionCaret = target; // remember the moving end ourselves
         }
@@ -38192,22 +38229,67 @@ public partial class MainViewModel :
     private bool _autoSaveInProgress;
     private const double AutoSaveIdleSeconds = 1.5;
 
+    private sealed record AutoSaveBlock(int Hash, string Format, SubtitleLineViewModel? Row, string Message);
+    private AutoSaveBlock? _mainBlock;
+    private AutoSaveBlock? _originalBlock;
+    [ObservableProperty] private string? _autoSaveWarning;
+
+    // Keep a blocked version dirty without reserializing the whole file on every timer tick.
+    private bool BlockLossyAutoSave(Subtitle subtitle, SubtitleFormat format, bool original)
+    {
+        var violations = SubtitleFormatLimits.ForFormat(format)?.GetViolatingParagraphNumbers(subtitle);
+        if (violations == null || violations.Count == 0)
+        {
+            return false;
+        }
+
+        var index = violations[0] - 1;
+        var row = original
+            ? Subtitles.FirstOrDefault(line => line.ReferenceParagraphId == subtitle.Paragraphs[index].Id)
+            : Subtitles.Where(line => !line.IsReferenceOnly).ElementAtOrDefault(index);
+        var message = string.Format(Se.Language.Main.FormatLimitWarningXLinesExceedLimitsOfY, violations.Count, format.Name);
+        var block = new AutoSaveBlock(original ? GetFastHashOriginal() : GetFastHash(), format.Name, row,
+            $"⏸ {message} {Se.Language.General.GoTo} #{row?.Number ?? index + 1}");
+        if (original)
+        {
+            _originalBlock = block;
+        }
+        else
+        {
+            _mainBlock = block;
+        }
+
+        AutoSaveWarning = (_mainBlock ?? block).Message;
+        return true;
+    }
+
+    [RelayCommand]
+    private void ReviewAutoSaveWarning()
+    {
+        if ((_mainBlock ?? _originalBlock)?.Row is { } row && Subtitles.Contains(row))
+        {
+            SelectAndScrollToSubtitle(row);
+        }
+    }
+
     private async void AutoSaveTick(int mainHash, int originalHash)
     {
-        if (!Se.Settings.General.AutoSave || _autoSaveInProgress)
+        if (_autoSaveInProgress)
         {
             return;
         }
 
         // Only auto-save real, already-named files in their current format. Anything that would
         // open a "Save as" dialog (untitled, converted, format change) is left to the user.
-        if (!AutoSaveEligibility.CanWriteBack(
+        if (!Se.Settings.General.AutoSave || !AutoSaveEligibility.CanWriteBack(
                 IsEmpty,
                 !string.IsNullOrEmpty(_subtitleFileName),
                 _converted,
                 _lastOpenSaveFormat?.Name,
                 SelectedSubtitleFormat.Name))
         {
+            _mainBlock = _originalBlock = null;
+            AutoSaveWarning = null;
             return;
         }
 
@@ -38215,6 +38297,20 @@ public partial class MainViewModel :
                             !string.IsNullOrEmpty(_subtitleFileNameOriginal) &&
                             _changeSubtitleHashOriginal != originalHash;
         var mainDirty = mainHash != _changeSubtitleHash;
+        if (_mainBlock != null && (!mainDirty || _mainBlock.Hash != mainHash || _mainBlock.Format != SelectedSubtitleFormat.Name))
+        {
+            _mainBlock = null;
+        }
+
+        if (_originalBlock != null && (!originalDirty || _originalBlock.Hash != originalHash ||
+            _originalBlock.Format != (_subtitleOriginal?.OriginalFormat ?? SelectedSubtitleFormat).Name))
+        {
+            _originalBlock = null;
+        }
+
+        AutoSaveWarning = (_mainBlock ?? _originalBlock)?.Message;
+        mainDirty &= _mainBlock == null;
+        originalDirty &= _originalBlock == null;
 
         var now = DateTime.UtcNow;
         var settleHash = HashCode.Combine(mainHash, originalHash);
@@ -38270,7 +38366,7 @@ public partial class MainViewModel :
     /// subtitle's auto-detected language. Returns the name unchanged when the setting is off
     /// or no language can be detected.
     /// </summary>
-    private string AppendLanguageCodeToFileName(string newFileName, Subtitle subtitle)
+    private static string AppendLanguageCodeToFileName(string newFileName, Subtitle subtitle, string sourceStem = "")
     {
         // The setting is off by default - check it before detecting the language (a copy and a
         // word count of the whole subtitle) on every Save as.
@@ -38280,52 +38376,40 @@ public partial class MainViewModel :
         }
 
         var language = LanguageAutoDetect.AutoDetectGoogleLanguageOrNull2(subtitle);
-        if (!string.IsNullOrEmpty(language))
+        var entry = Iso639Dash2LanguageCode.List.FirstOrDefault(p => p.TwoLetterCode == language);
+        if (entry == null)
         {
-            var l = Iso639Dash2LanguageCode.List.FirstOrDefault(p => p.TwoLetterCode == language);
-            if (l != null)
-            {
-                if (newFileName.EndsWith("." + l.EnglishName, StringComparison.OrdinalIgnoreCase))
-                {
-                    newFileName = newFileName.Substring(0, newFileName.Length - (l.EnglishName.Length + 1));
-                }
-
-                if (newFileName.EndsWith("." + l.TwoLetterCode, StringComparison.OrdinalIgnoreCase))
-                {
-                    newFileName = newFileName.Substring(0, newFileName.Length - (l.TwoLetterCode.Length + 1));
-                }
-
-                if (newFileName.EndsWith("." + l.ThreeLetterCode, StringComparison.OrdinalIgnoreCase))
-                {
-                    newFileName = newFileName.Substring(0, newFileName.Length - (l.ThreeLetterCode.Length + 1));
-                }
-
-                if (l.BibliographicCode != l.ThreeLetterCode &&
-                    newFileName.EndsWith("." + l.BibliographicCode, StringComparison.OrdinalIgnoreCase))
-                {
-                    newFileName = newFileName.Substring(0, newFileName.Length - (l.BibliographicCode.Length + 1));
-                }
-
-                if (Se.Settings.General.SaveAsAppendLanguageCode == nameof(SaveAsLanguageAppendType.TwoLetterLanguageCode))
-                {
-                    newFileName += "." + l.TwoLetterCode;
-                }
-                else if (Se.Settings.General.SaveAsAppendLanguageCode == nameof(SaveAsLanguageAppendType.ThreeLEtterLanguageCode))
-                {
-                    newFileName += "." + l.ThreeLetterCode;
-                }
-                else if (Se.Settings.General.SaveAsAppendLanguageCode == nameof(SaveAsLanguageAppendType.ThreeLetterLanguageCodeBibliographic))
-                {
-                    newFileName += "." + l.BibliographicCode;
-                }
-                else if (Se.Settings.General.SaveAsAppendLanguageCode == nameof(SaveAsLanguageAppendType.FullLanguageName))
-                {
-                    newFileName += "." + l.EnglishName;
-                }
-            }
+            return newFileName;
         }
 
-        return newFileName;
+        return ApplySaveAsLanguage(newFileName, entry, Se.Settings.General.SaveAsAppendLanguageCode, sourceStem);
+    }
+
+    internal static string ApplySaveAsLanguage(string fileName, Iso639Dash2LanguageCode language, string setting, string sourceStem = "")
+    {
+        var token = setting switch
+        {
+            nameof(SaveAsLanguageAppendType.TwoLetterLanguageCode) => language.TwoLetterCode,
+            nameof(SaveAsLanguageAppendType.ThreeLEtterLanguageCode) => language.ThreeLetterCode,
+            nameof(SaveAsLanguageAppendType.ThreeLetterLanguageCodeBibliographic) => language.BibliographicCode,
+            nameof(SaveAsLanguageAppendType.FullLanguageName) => language.EnglishName,
+            _ => string.Empty,
+        };
+        if (string.IsNullOrEmpty(token))
+        {
+            return fileName;
+        }
+
+        // When the video supplied the base name we know exactly where the tag starts.
+        // Keep any labels following it, including custom labels the parser cannot infer.
+        var restored = KeepSubtitleLanguageSuffix(fileName, sourceStem);
+        var labelStart = restored.Length > fileName.Length ? restored.IndexOf('.', fileName.Length + 1) : -1;
+        var labels = labelStart < 0 ? string.Empty : restored.Substring(labelStart);
+        var stem = labelStart < 0 ? restored : restored.Substring(0, labelStart);
+        var name = SubtitleFileNameLanguage.Parse(Path.GetFileName(stem), includeEnglishNames: true,
+            baseNameLength: restored.Length > fileName.Length ? Path.GetFileName(fileName).Length : 0);
+        return Path.Combine(Path.GetDirectoryName(fileName) ?? string.Empty,
+            name.BaseName + name.Separator + token + name.TrailingFlags + labels);
     }
 
     private void UpdateTitleStatus(int mainHash, int originalHash)
@@ -38536,14 +38620,27 @@ public partial class MainViewModel :
     private Guid _teletextLineCountSubtitleId;
     private int _teletextLineCountLastSeen;
 
-    // Seed the line-count tracker on selection, so the very first edit to a row can already be
-    // recognized as a line-count change.
     partial void OnSelectedSubtitleChanged(SubtitleLineViewModel? value)
     {
         if (value != null)
         {
+            // Scrolling can leave the caret at zero, so resetting the caret alone won't
+            // reveal the start of the new subtitle (#17640).
+            ScrollEditorToTop(EditTextBox);
+            ScrollEditorToTop(EditTextBoxOriginal);
+
+            // Seed the line-count tracker so the first edit can be recognized as a change.
             _teletextLineCountSubtitleId = value.Id;
             _teletextLineCountLastSeen = (value.Text ?? string.Empty).CountLines();
+        }
+    }
+
+    private static void ScrollEditorToTop(ITextBoxWrapper editor)
+    {
+        var viewer = editor.TextControl.GetVisualDescendants().OfType<ScrollViewer>().FirstOrDefault();
+        if (viewer != null && viewer.Offset.Y != 0)
+        {
+            viewer.Offset = viewer.Offset.WithY(0);
         }
     }
 
@@ -39806,6 +39903,7 @@ public partial class MainViewModel :
     private void ToggleTimeCodeMode()
     {
         var general = Se.Settings.General;
+        var wasFrameMode = general.UseFrameMode;
         if (!general.UseFrameMode)
         {
             general.UseFrameModePersisted = true;
@@ -39820,6 +39918,12 @@ public partial class MainViewModel :
         {
             general.UseFrameModePersisted = general.UseFrameModeOverride == true;
             general.UseFrameNumbersPersisted = false;
+        }
+
+        if (general.UseFrameMode != wasFrameMode)
+        {
+            Se.RecalculateMinimumGapForTimeCodeMode(general.UseFrameMode);
+            SetLibSeSettings();
         }
 
         RefreshTimeCodeDisplay();

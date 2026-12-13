@@ -62,24 +62,7 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private int? _maxDurationMs;
     [ObservableProperty] private int? _minGapMs;
 
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(MinGapFramesAsMs))]
-    private int? _minGapFrames;
-
-    public string MinGapFramesAsMs
-    {
-        get
-        {
-            if (!MinGapFrames.HasValue)
-            {
-                return string.Empty;
-            }
-
-            var fps = Configuration.Settings.General.CurrentFrameRate;
-            var ms = SubtitleFormat.FramesToMilliseconds(MinGapFrames.Value, fps);
-            return $"= {ms} ms (at {fps.ToString("0.###", CultureInfo.InvariantCulture)} fps)";
-        }
-    }
+    [ObservableProperty] private int? _minGapFrames;
     [ObservableProperty] private int? _maxLines;
     [ObservableProperty] private string _colorTextTooManyLinesLabel = string.Empty;
     [ObservableProperty] private int? _unbreakLinesShorterThan;
@@ -117,7 +100,8 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private MpvJustifyDisplay _mpvPreviewSelectedJustify;
     [ObservableProperty] private ObservableCollection<MpvDeinterlaceDisplay> _mpvDeinterlaceItems;
     [ObservableProperty] private MpvDeinterlaceDisplay _mpvSelectedDeinterlace;
-    [ObservableProperty] private int _mpvPreviewMargin;
+    [ObservableProperty] private int _mpvPreviewMarginVertical;
+    [ObservableProperty] private int _mpvPreviewMarginHorizontal;
     [ObservableProperty] private bool _mpvPreviewUsePositionFromFile;
     [ObservableProperty] private bool _mpvPreviewMarginIsPartOfSubtitleArea;
     [ObservableProperty] private Color _mpvPreviewColorPrimary;
@@ -159,6 +143,45 @@ public partial class SettingsViewModel : ObservableObject
     partial void OnSelectedTimeCodeModeChanged(TimeCodeModeDisplay value)
     {
         UseFrameMode = value != null && value.Mode != TimeCodeMode.Time;
+    }
+
+    // The gap is kept in both units and the mode picks one, so switching mode recalculates the
+    // new mode's value from the old one - here and in every profile, which is what OK then saves.
+    partial void OnUseFrameModeChanged(bool value)
+    {
+        if (_isLoadingSettings)
+        {
+            return;
+        }
+
+        _skipRuleValueChanged = true;
+        try
+        {
+            if (value)
+            {
+                MinGapFrames = MinGapMs.HasValue ? SubtitleFormat.MillisecondsToFrames(MinGapMs.Value) : MinGapFrames;
+            }
+            else
+            {
+                MinGapMs = MinGapFrames.HasValue ? SubtitleFormat.FramesToMilliseconds(MinGapFrames.Value) : MinGapMs;
+            }
+
+            foreach (var profile in _profilesForEdit)
+            {
+                if (value && profile.MinGapMs.HasValue)
+                {
+                    profile.MinGapFrames = SubtitleFormat.MillisecondsToFrames(profile.MinGapMs.Value);
+                }
+                else if (!value && profile.MinGapFrames.HasValue)
+                {
+                    profile.MinGapMs = SubtitleFormat.FramesToMilliseconds(profile.MinGapFrames.Value);
+                }
+            }
+        }
+        finally
+        {
+            _skipRuleValueChanged = false;
+        }
     }
 
     public bool IsMsMode => !UseFrameMode;
@@ -573,6 +596,7 @@ public partial class SettingsViewModel : ObservableObject
     private MainViewModel? _mainViewModel;
     private List<ProfileDisplay> _profilesForEdit;
     private bool _skipRuleValueChanged = false;
+    private bool _isLoadingSettings;
     private List<SeWaveformToolbarItem> _waveformToolbarItems = new List<SeWaveformToolbarItem>();
     private List<SeVideoControlsItem> _videoControlsItems = new List<SeVideoControlsItem>();
 
@@ -859,6 +883,19 @@ public partial class SettingsViewModel : ObservableObject
 
     private void LoadSettings()
     {
+        _isLoadingSettings = true;
+        try
+        {
+            LoadSettingsInner();
+        }
+        finally
+        {
+            _isLoadingSettings = false;
+        }
+    }
+
+    private void LoadSettingsInner()
+    {
         var general = Se.Settings.General;
         var appearance = Se.Settings.Appearance;
 
@@ -875,6 +912,7 @@ public partial class SettingsViewModel : ObservableObject
                 MinDurationMs = profile.SubtitleMinimumDisplayMilliseconds,
                 MaxDurationMs = profile.SubtitleMaximumDisplayMilliseconds,
                 MinGapMs = profile.MinimumMillisecondsBetweenLines,
+                MinGapFrames = profile.GetMinimumFramesBetweenLines(),
                 MaxLines = profile.MaxNumberOfLines,
                 UnbreakLinesShorterThan = profile.MergeLinesShorterThan,
                 DialogStyle = DialogStyles.FirstOrDefault(p => p.Code == profile.DialogStyle.ToString()) ?? DialogStyles.First(),
@@ -1263,7 +1301,8 @@ public partial class SettingsViewModel : ObservableObject
         MpvPreviewFontName = video.MpvPreviewFontName;
         MpvPreviewFontSize = video.MpvPreviewFontSize;
         MpvPreviewFontBold = video.MpvPreviewFontBold;
-        MpvPreviewMargin = video.MpvPreviewMargin;
+        MpvPreviewMarginVertical = video.MpvPreviewMarginVertical;
+        MpvPreviewMarginHorizontal = video.MpvPreviewMarginHorizontal;
         MpvPreviewUsePositionFromFile = video.MpvPreviewUsePositionFromFile;
         MpvPreviewMarginIsPartOfSubtitleArea = video.MpvPreviewMarginIsPartOfSubtitleArea;
         MpvPreviewSelectedFontAlignment = MpvPreviewFontAlignments.FirstOrDefault(p => p.Code == video.MpvPreviewAlignment) ?? MpvPreviewFontAlignments[7];
@@ -2177,7 +2216,8 @@ public partial class SettingsViewModel : ObservableObject
         video.MpvPreviewFontName = MpvPreviewFontName;
         video.MpvPreviewFontSize = MpvPreviewFontSize;
         video.MpvPreviewFontBold = MpvPreviewFontBold;
-        video.MpvPreviewMargin = MpvPreviewMargin;
+        video.MpvPreviewMarginVertical = MpvPreviewMarginVertical;
+        video.MpvPreviewMarginHorizontal = MpvPreviewMarginHorizontal;
         video.MpvPreviewUsePositionFromFile = MpvPreviewUsePositionFromFile;
         video.MpvPreviewMarginIsPartOfSubtitleArea = MpvPreviewMarginIsPartOfSubtitleArea;
         video.MpvPreviewOutlineWidth = MpvPreviewOutlineWidth;
@@ -2210,24 +2250,7 @@ public partial class SettingsViewModel : ObservableObject
         general.Profiles.Clear();
         foreach (var profile in _profilesForEdit)
         {
-            var p = new RulesProfile
-            {
-                Name = profile.Name,
-                SubtitleLineMaximumLength = profile.SingleLineMaxLength ?? general.SubtitleLineMaximumLength,
-                SubtitleOptimalCharactersPerSeconds = (decimal?)profile.OptimalCharsPerSec ?? (decimal)general.SubtitleOptimalCharactersPerSeconds,
-                SubtitleMaximumCharactersPerSeconds = (decimal?)profile.MaxCharsPerSec ?? (decimal)general.SubtitleMaximumCharactersPerSeconds,
-                SubtitleMaximumWordsPerMinute = (decimal?)profile.MaxWordsPerMin ?? (decimal)general.SubtitleMaximumWordsPerMinute,
-                SubtitleMinimumDisplayMilliseconds = profile.MinDurationMs ?? general.SubtitleMinimumDisplayMilliseconds,
-                SubtitleMaximumDisplayMilliseconds = profile.MaxDurationMs ?? general.SubtitleMaximumDisplayMilliseconds,
-                MinimumMillisecondsBetweenLines = profile.MinGapMs ?? general.MinimumBetweenLines.Milliseconds,
-                MaxNumberOfLines = profile.MaxLines ?? general.MaxNumberOfLines,
-                MergeLinesShorterThan = profile.UnbreakLinesShorterThan ?? general.UnbreakLinesShorterThan,
-                DialogStyle = Enum.Parse<DialogType>(profile.DialogStyle.Code),
-                ContinuationStyle = Enum.TryParse<ContinuationStyle>(profile.ContinuationStyle.Code, out var cs) ? cs : Core.Enums.ContinuationStyle.None,
-                CpsLineLengthStrategy = profile.CpsLineLengthStrategy.Code,
-                CustomContinuationStyle = new CustomContinuationStyle(profile.CustomContinuationStyle)
-            };
-            general.Profiles.Add(p);
+            general.Profiles.Add(profile.ToRulesProfile(general));
         }
 
         Se.SaveSettings();
@@ -2908,84 +2931,56 @@ public partial class SettingsViewModel : ObservableObject
             return;
         }
 
-        DeleteWaveformAndSpectrogramFiles();
-        _ = UpdateWaveformSpaceInfoAsync();
+        await Task.Run(DeleteWaveformAndSpectrogramFiles);
+        await UpdateWaveformSpaceInfoAsync();
     }
 
-    public static void DeleteWaveformAndSpectrogramFiles()
+    public static void DeleteWaveformAndSpectrogramFiles() =>
+        DeleteWaveformAndSpectrogramFiles(Se.WaveformsFolder, Se.SpectrogramsFolder);
+
+    internal static void DeleteWaveformAndSpectrogramFiles(string waveformsFolder, string spectrogramsFolder)
     {
-        if (Directory.Exists(Se.WaveformsFolder))
+        foreach (var file in GetWaveformAndSpectrogramFiles(waveformsFolder, spectrogramsFolder))
         {
-            // Cache files are written through a "<name>.tmp" file next to the destination, so a
-            // crashed extraction can leave one behind; sweep those too, or "Delete" would leave
-            // the folder holding files the size info below still counts.
-            foreach (var file in Directory.GetFiles(Se.WaveformsFolder, "*.wav" + WaveCacheFile.TempSuffix).ToList())
+            try
             {
-                try
-                {
-                    File.Delete(file);
-                }
-                catch
-                {
-                    // ignore
-                }
+                File.Delete(file);
             }
-
-            foreach (var file in Directory.GetFiles(Se.WaveformsFolder, "*.wav").ToList())
+            catch (IOException)
             {
-                try
-                {
-                    File.Delete(file);
-                }
-                catch
-                {
-                    // ignore
-                }
+                // A cache file may still be in use.
             }
-        }
-
-        if (Directory.Exists(Se.SpectrogramsFolder))
-        {
-            foreach (var file in Directory.GetFiles(Se.SpectrogramsFolder, "*.spectrogram" + WaveCacheFile.TempSuffix).ToList())
+            catch (UnauthorizedAccessException)
             {
-                try
-                {
-                    File.Delete(file);
-                }
-                catch
-                {
-                    // ignore
-                }
-            }
-
-            foreach (var file in Directory.GetFiles(Se.SpectrogramsFolder, "*.spectrogram").ToList())
-            {
-                try
-                {
-                    File.Delete(file);
-                }
-                catch
-                {
-                    // ignore
-                }
+                // Leave read-only files in the reported size.
             }
         }
     }
 
-    private static List<string> GetWaveformAndSpecgtrogramFiles()
+    private static IEnumerable<string> GetWaveformAndSpectrogramFiles(string waveformsFolder, string spectrogramsFolder)
     {
-        var files = new List<string>();
-        if (Directory.Exists(Se.WaveformsFolder))
+        return CacheFiles(waveformsFolder, "*.wav", false)
+            .Concat(CacheFiles(spectrogramsFolder, "*.spectrogram", true));
+
+        static IEnumerable<string> CacheFiles(string folder, string pattern, bool recursive)
         {
-            files.AddRange(Directory.GetFiles(Se.WaveformsFolder, "*.wav"));
-            files.AddRange(Directory.GetFiles(Se.WaveformsFolder, "*.wav" + WaveCacheFile.TempSuffix));
+            if (!Directory.Exists(folder))
+            {
+                return [];
+            }
+
+            // Never follow directory links out of the cache during recursive cleanup.
+            var options = new EnumerationOptions
+            {
+                RecurseSubdirectories = recursive,
+                AttributesToSkip = FileAttributes.ReparsePoint,
+                IgnoreInaccessible = true,
+            };
+
+            // Interrupted cache writes can leave a temporary file next to the destination.
+            return Directory.EnumerateFiles(folder, pattern + WaveCacheFile.TempSuffix, options)
+                .Concat(Directory.EnumerateFiles(folder, pattern, options));
         }
-        if (Directory.Exists(Se.SpectrogramsFolder))
-        {
-            files.AddRange(Directory.GetFiles(Se.SpectrogramsFolder, "*.spectrogram", SearchOption.AllDirectories));
-            files.AddRange(Directory.GetFiles(Se.SpectrogramsFolder, "*.spectrogram" + WaveCacheFile.TempSuffix, SearchOption.AllDirectories));
-        }
-        return files;
     }
 
     private async Task UpdateWaveformSpaceInfoAsync()
@@ -2994,7 +2989,7 @@ public partial class SettingsViewModel : ObservableObject
         long totalBytes = await Task.Run(() =>
         {
             long total = 0;
-            foreach (var file in GetWaveformAndSpecgtrogramFiles())
+            foreach (var file in GetWaveformAndSpectrogramFiles(Se.WaveformsFolder, Se.SpectrogramsFolder))
             {
                 try
                 {
@@ -3387,6 +3382,7 @@ public partial class SettingsViewModel : ObservableObject
             currentProfile.MinDurationMs = MinDurationMs;
             currentProfile.MaxDurationMs = MaxDurationMs;
             currentProfile.MinGapMs = MinGapMs;
+            currentProfile.MinGapFrames = MinGapFrames;
             currentProfile.MaxLines = MaxLines;
             currentProfile.UnbreakLinesShorterThan = UnbreakLinesShorterThan;
             currentProfile.DialogStyle = DialogStyle;
@@ -3395,7 +3391,7 @@ public partial class SettingsViewModel : ObservableObject
         }
 
         var result = await _windowService
-            .ShowDialogAsync<ProfilesWindow, ProfilesViewModel>(Window, vm => { vm.Initialize(_profilesForEdit, SelectedProfile); });
+            .ShowDialogAsync<ProfilesWindow, ProfilesViewModel>(Window, vm => { vm.Initialize(_profilesForEdit, SelectedProfile, UseFrameMode); });
 
 
         if (!result.OkPressed)
@@ -3419,6 +3415,7 @@ public partial class SettingsViewModel : ObservableObject
                 MinDurationMs = g.SubtitleMinimumDisplayMilliseconds,
                 MaxDurationMs = g.SubtitleMaximumDisplayMilliseconds,
                 MinGapMs = g.MinimumBetweenLines.Milliseconds,
+                MinGapFrames = g.MinimumBetweenLines.Frames,
                 MaxLines = g.MaxNumberOfLines,
                 UnbreakLinesShorterThan = g.UnbreakLinesShorterThan,
                 DialogStyle = DialogStyles.FirstOrDefault(p => p.Code == g.DialogStyle) ?? DialogStyles.First(),
@@ -3610,9 +3607,13 @@ public partial class SettingsViewModel : ObservableObject
             MinDurationMs = profile.MinDurationMs;
             MaxDurationMs = profile.MaxDurationMs;
             MinGapMs = profile.MinGapMs;
-            // A profile stores the gap in milliseconds only, but the setting is ms-or-frames and
-            // frame mode reads the frame value, so derive it instead of leaving it on the old profile's.
-            if (profile.MinGapMs.HasValue)
+            // A profile keeps the gap in both units; one saved before frames were stored gets
+            // them derived instead of keeping the previous profile's frame value.
+            if (profile.MinGapFrames.HasValue)
+            {
+                MinGapFrames = profile.MinGapFrames;
+            }
+            else if (profile.MinGapMs.HasValue)
             {
                 MinGapFrames = SubtitleFormat.MillisecondsToFrames(profile.MinGapMs.Value);
             }
@@ -3651,10 +3652,8 @@ public partial class SettingsViewModel : ObservableObject
         profileItem.MaxWordsPerMin = MaxWordsPerMin;
         profileItem.MinDurationMs = MinDurationMs;
         profileItem.MaxDurationMs = MaxDurationMs;
-        // In frame mode the frames box is the one the user edits, so that is the value to store.
-        profileItem.MinGapMs = UseFrameMode && MinGapFrames.HasValue
-            ? SubtitleFormat.FramesToMilliseconds(MinGapFrames.Value)
-            : MinGapMs;
+        profileItem.MinGapMs = MinGapMs;
+        profileItem.MinGapFrames = MinGapFrames;
         profileItem.MaxLines = MaxLines;
         profileItem.UnbreakLinesShorterThan = UnbreakLinesShorterThan;
         profileItem.DialogStyle = DialogStyle;
