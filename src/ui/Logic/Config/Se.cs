@@ -23,7 +23,7 @@ public class Se
     internal const int CurrentShortcutsMigrationVersion = 6;
     internal const int CurrentLayoutMigrationVersion = 3;
 
-    public static string Version { get; set; } = "v5.5.0-rc4";
+    public static string Version { get; set; } = "v5.5.0-rc5";
 
     public SeGeneral General { get; set; } = new();
     public List<SeShortCut> Shortcuts { get; set; } = new();
@@ -920,6 +920,7 @@ public class Se
     private static void ApplyLoadedSettings(bool settingsFileExists)
     {
         MigrateMacOsFontSettings(Settings.Appearance, OperatingSystem.IsMacOS(), settingsFileExists);
+        MigrateMacOsVideoPlayer(Settings.Video, OperatingSystem.IsMacOS());
         MigrateLayoutNumber(Settings.General, Settings.Appearance, Settings.Waveform);
         MigrateGridAlternatingRowColor(Settings.Appearance);
         OpenAiSttModelRetirement.Migrate(Settings.Tools, DateTime.Today);
@@ -932,6 +933,23 @@ public class Se
         Configuration.Settings.SubtitleSettings.EbuStlTeletextUseBox = Settings.File.EbuSaveOptions.TeletextUseBox;
         Configuration.Settings.SubtitleSettings.EbuStlTeletextUseDoubleHeight = Settings.File.EbuSaveOptions.TeletextUseDoubleHeight;
         ApplyStartupOnlyDCinemaSettings();
+    }
+
+    internal static void MigrateMacOsVideoPlayer(SeVideo video, bool isMacOs)
+    {
+        if (!isMacOs || video.MacOsMetalMigrationApplied)
+        {
+            return;
+        }
+
+        // Older settings stored the OpenGL default just like an explicit selection.
+        if (string.Equals(video.VideoPlayer, VideoPlayerName.MpvOpenGl, StringComparison.OrdinalIgnoreCase))
+        {
+            video.VideoPlayer = VideoPlayerName.MpvMetal;
+        }
+
+        // Mark every macOS profile so a later switch back to OpenGL sticks.
+        video.MacOsMetalMigrationApplied = true;
     }
 
     internal static void MigrateMacOsFontSettings(SeAppearance appearance, bool isMacOs, bool isLegacySettings)

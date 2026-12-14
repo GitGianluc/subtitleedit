@@ -1,6 +1,6 @@
 ﻿{
   "title": "Subtitle Edit",
-  "version": "v5.5.0-rc4",
+  "version": "v5.5.0-rc5",
   "translatedBy": "",
   "cultureName": "en-US",
   "general": {
@@ -4072,7 +4072,7 @@
       "customErrorRulesOn": "Custom error rules: on",
       "customErrorRulesOff": "Custom error rules: off",
       "waveformDrawGridLines": "Draw grid lines",
-      "waveformUseSkiaRenderer": "Use experimental fast renderer",
+      "waveformUseSkiaRenderer": "Use Skia renderer",
       "waveformShowNumberAndDuration": "Show # + duration",
       "waveformShowCps": "Show chars/sec",
       "waveformShowBookmarks": "Show bookmarks",
@@ -4197,7 +4197,7 @@
       "textBoxAutoWrapWhileTyping": "Auto-wrap while typing",
       "mpvOpenGl": "libmpv - OpenGL",
       "mpvSoftwareRendering": "libmpv - Software rendering (slow)",
-      "mpvMetalRendering": "libmpv - Metal (experimental, needs restart)",
+      "mpvMetalRendering": "libmpv - Metal (needs restart)",
       "mpvWidRendering": "libmpv - Native Window ID rendering",
       "waveFormsAndSpectrogramFoldersContainsX": "\"Waveforms\" and \"spectrogram\" folders contains {0}",
       "deleteWaveformAndSpectrogramFoldersQuestion": "Delete \"Waveforms\" and \"Spectrogram\" files?",

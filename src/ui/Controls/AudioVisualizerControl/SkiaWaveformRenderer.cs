@@ -71,8 +71,8 @@ internal sealed class SkiaWaveformRenderer(SKTypeface? typeface = null)
     private readonly SKPathEffect _dashCursor = SKPathEffect.CreateDash(new[] { 3f, 3f }, 1.5f);
     private readonly SkiaTextCache _textCache = new(typeface);
 
-    // Triangle strips, one vertex pair per device pixel column: [top, middle] and [middle, bottom]
-    // for the waveform, [outer, edge] for the glow. Sized to the column count and reused.
+    // Classic uses _upperPoints for its envelope polygon. Fancy uses two vertex pairs
+    // per column in each gradient and glow strip.
     private SKPoint[] _upperPoints = Array.Empty<SKPoint>();
     private SKPoint[] _lowerPoints = Array.Empty<SKPoint>();
     private SKPoint[] _upperGlowPoints = Array.Empty<SKPoint>();
@@ -461,7 +461,7 @@ internal sealed class SkiaWaveformRenderer(SKTypeface? typeface = null)
 
         var fancy = f.DrawStyle == WaveformDrawStyle.Fancy;
         var columns = (int)Math.Ceiling(f.Width * _scale) + 1;
-        EnsureStripCapacity(columns * 2, fancy);
+        EnsureStripCapacity(columns * 4, fancy);
 
         var halfHeight = f.WaveformHeight / 2;
         var yScale = f.VerticalZoomFactor / f.HighestPeak * halfHeight;
@@ -480,7 +480,6 @@ internal sealed class SkiaWaveformRenderer(SKTypeface? typeface = null)
         var mediumThreshold = highestPeak * 0.6;
         var inverseMediumRange = 1 / (mediumThreshold - lowThreshold);
         var inverseHighRange = 1 / (highestPeak - mediumThreshold);
-        var glowPixels = 3f;
 
         var waveformColor = f.WaveformColor;
         var selectedColor = f.SelectedColor;
@@ -545,15 +544,17 @@ internal sealed class SkiaWaveformRenderer(SKTypeface? typeface = null)
             }
 
             var x = (column - columnOffset) * inverseScale;
-            var v = column * 2;
 
             if (!fancy)
             {
-                // One solid colour for the whole envelope; the selected colour is painted over it
-                // afterwards, clipped to the selected ranges, exactly as the Avalonia renderer
-                // re-strokes its cached geometry.
-                _upperPoints[v] = new SKPoint(x, top);
-                _upperPoints[v + 1] = new SKPoint(x, bottom);
+                // Build the polygon outwards from the middle of the buffer. Even when the
+                // audio ends early, the top and bottom edges form one contiguous span.
+                var start = (columns + column) * 2;
+                var end = (columns - column) * 2;
+                _upperPoints[start] = new SKPoint(x, top);
+                _upperPoints[start + 1] = new SKPoint(x + inverseScale, top);
+                _upperPoints[end - 1] = new SKPoint(x, bottom);
+                _upperPoints[end - 2] = new SKPoint(x + inverseScale, bottom);
                 drawn = column + 1;
                 continue;
             }
@@ -588,25 +589,37 @@ internal sealed class SkiaWaveformRenderer(SKTypeface? typeface = null)
 
             var edge = full.WithAlpha((byte)(full.Alpha * 0.3f));
             var middle = Math.Clamp(halfHeight, top, bottom);
-            _upperPoints[v] = new SKPoint(x, top);
-            _upperPoints[v + 1] = new SKPoint(x, middle);
-            _upperColors[v] = edge;
-            _upperColors[v + 1] = full;
-            _lowerPoints[v] = new SKPoint(x, middle);
-            _lowerPoints[v + 1] = new SKPoint(x, bottom);
-            _lowerColors[v] = full;
-            _lowerColors[v + 1] = edge;
-
+            // Collapse transparent glow quads so Skia skips rasterizing them.
+            var glowPixels = glowAlpha == 0 ? 0f : 3f;
             var glow = full.WithAlpha(glowAlpha);
             var clear = full.WithAlpha(0);
-            _upperGlowPoints[v] = new SKPoint(x, top - glowPixels);
-            _upperGlowPoints[v + 1] = new SKPoint(x, top);
-            _upperGlowColors[v] = clear;
-            _upperGlowColors[v + 1] = glow;
-            _lowerGlowPoints[v] = new SKPoint(x, bottom);
-            _lowerGlowPoints[v + 1] = new SKPoint(x, bottom + glowPixels);
-            _lowerGlowColors[v] = glow;
-            _lowerGlowColors[v + 1] = clear;
+
+            // A vertex pair on both edges of the column, so the column is a flat step one device
+            // pixel wide. With one pair per column the strip interpolated between neighbours and a
+            // one-column peak (a click, zoomed out) lost about half its height.
+            for (var side = 0; side < 2; side++)
+            {
+                var sx = side == 0 ? x : x + inverseScale;
+                var sv = column * 4 + side * 2;
+                _upperPoints[sv] = new SKPoint(sx, top);
+                _upperPoints[sv + 1] = new SKPoint(sx, middle);
+                _upperColors[sv] = edge;
+                _upperColors[sv + 1] = full;
+                _lowerPoints[sv] = new SKPoint(sx, middle);
+                _lowerPoints[sv + 1] = new SKPoint(sx, bottom);
+                _lowerColors[sv] = full;
+                _lowerColors[sv + 1] = edge;
+
+                _upperGlowPoints[sv] = new SKPoint(sx, top - glowPixels);
+                _upperGlowPoints[sv + 1] = new SKPoint(sx, top);
+                _upperGlowColors[sv] = clear;
+                _upperGlowColors[sv + 1] = glow;
+                _lowerGlowPoints[sv] = new SKPoint(sx, bottom);
+                _lowerGlowPoints[sv + 1] = new SKPoint(sx, bottom + glowPixels);
+                _lowerGlowColors[sv] = glow;
+                _lowerGlowColors[sv + 1] = clear;
+            }
+
             drawn = column + 1;
         }
 
@@ -615,27 +628,26 @@ internal sealed class SkiaWaveformRenderer(SKTypeface? typeface = null)
             return;
         }
 
-        // The strips keep a fixed length (so the arrays are reused); columns past the end of the
-        // audio collapse onto the last real vertex and draw nothing.
         if (!fancy)
         {
             // A filled envelope polygon: measured ~2.5x faster than the same columns as a
-            // Gouraud-shaded triangle strip on the CPU rasterizer, and with one column per device
-            // pixel the two are visually identical.
-            BuildEnvelopePath(drawn);
+            // Gouraud-shaded triangle strip on the CPU rasterizer.
+            _wavePath.Rewind();
+            _wavePath.AddPoly(_upperPoints.AsSpan((columns - drawn) * 2, drawn * 4), true);
             _wavePathValid = true;
             _fill.Color = waveformColor;
             canvas.DrawPath(_wavePath, _fill);
             return;
         }
 
-        CollapseTail(_upperPoints, drawn * 2);
-        CollapseTail(_lowerPoints, drawn * 2);
+        // Collapse columns past the end of the audio onto the last real vertex.
+        CollapseTail(_upperPoints, drawn * 4);
+        CollapseTail(_lowerPoints, drawn * 4);
         HorizontalLine(canvas, halfHeight, f.Width, CenterLineColor);
         if (anyGlow)
         {
-            CollapseTail(_upperGlowPoints, drawn * 2);
-            CollapseTail(_lowerGlowPoints, drawn * 2);
+            CollapseTail(_upperGlowPoints, drawn * 4);
+            CollapseTail(_lowerGlowPoints, drawn * 4);
             canvas.DrawVertices(SKVertexMode.TriangleStrip, _upperGlowPoints, _upperGlowColors, _vertices);
             canvas.DrawVertices(SKVertexMode.TriangleStrip, _lowerGlowPoints, _lowerGlowColors, _vertices);
         }
@@ -740,24 +752,6 @@ internal sealed class SkiaWaveformRenderer(SKTypeface? typeface = null)
         _fill.Shader = null;
     }
 
-    /// <summary>Top edge left to right, bottom edge back again - the filled waveform envelope.</summary>
-    private void BuildEnvelopePath(int columns)
-    {
-        _wavePath.Rewind();
-        _wavePath.MoveTo(_upperPoints[0]);
-        for (var i = 1; i < columns; i++)
-        {
-            _wavePath.LineTo(_upperPoints[i * 2]);
-        }
-
-        for (var i = columns - 1; i >= 0; i--)
-        {
-            _wavePath.LineTo(_upperPoints[i * 2 + 1]);
-        }
-
-        _wavePath.Close();
-    }
-
     /// <summary>
     /// Paint the cached path clipped to each selected range.
     /// Overlapping ranges are merged first so a shared column is painted exactly once.
@@ -854,11 +848,11 @@ internal sealed class SkiaWaveformRenderer(SKTypeface? typeface = null)
         if (_upperPoints.Length != vertexCount)
         {
             _upperPoints = new SKPoint[vertexCount];
-            _upperColors = new SKColor[vertexCount];
         }
 
         if (fancy && _lowerPoints.Length != vertexCount)
         {
+            _upperColors = new SKColor[vertexCount];
             _lowerPoints = new SKPoint[vertexCount];
             _lowerColors = new SKColor[vertexCount];
             _upperGlowPoints = new SKPoint[vertexCount];

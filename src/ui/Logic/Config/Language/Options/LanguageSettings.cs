@@ -595,7 +595,7 @@ public class LanguageSettings
         CustomErrorRulesOn = "Custom error rules: on";
         CustomErrorRulesOff = "Custom error rules: off";
         WaveformDrawGridLines = "Draw grid lines";
-        WaveformUseSkiaRenderer = "Use experimental fast renderer";
+        WaveformUseSkiaRenderer = "Use Skia renderer";
         WaveformShowNumberAndDuration = "Show # + duration";
         WaveformShowCps = "Show chars/sec";
         WaveformShowBookmarks = "Show bookmarks";
@@ -729,7 +729,7 @@ public class LanguageSettings
         MpvOpenGl = "libmpv - OpenGL";
         MpvWidRendering = "libmpv - Native Window ID rendering";
         MpvSoftwareRendering = "libmpv - Software rendering (slow)";
-        MpvMetalRendering = "libmpv - Metal (experimental, needs restart)";
+        MpvMetalRendering = "libmpv - Metal (needs restart)";
         VlcWidRendering = "libVLC - Native Window ID rendering";
         FfmpegSoftwareRendering = "FFmpeg";
         DownloadFfmpegLibs = "Download FFmpeg libraries (for the FFmpeg video player)";
