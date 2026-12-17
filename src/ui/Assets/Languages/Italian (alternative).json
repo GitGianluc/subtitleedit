@@ -1,6 +1,6 @@
 ﻿{
   "title": "Subtitle Edit",
-  "version": "v5.5.0-rc5",
+  "version": "v5.5.0-rc7",
   "translatedBy": "GitGianluc",
   "cultureName": "it-IT",
   "general": {
@@ -1787,6 +1787,7 @@
       "cueSettingsHint": "Proprietà per blocco di testo temporizzato impostate quando una riga è allineata, p. es. “line:20%” per la posizione in alto al centro",
       "useXTimeStamp": "Utilizza valore di intestazione X-TIMESTAMP-MAP",
       "mergeLines": "Unisci righe con lo stesso testo in fase di caricamento",
+      "mergeCuesWithIdenticalTimeCodes": "Unisci battute con codici temporali identici in fase di caricamento",
       "mergeStyleTags": "Unisci marcatori di stile"
     },
     "ytt": {
