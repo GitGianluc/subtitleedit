@@ -20,8 +20,76 @@ namespace UITests.Features.Tools.BatchConvert;
 /// that works in the Auto-translate window can still be missing here - and the "Advanced..." button
 /// is only useful if its visibility actually follows the selected engine.
 /// </summary>
-public class BatchConvertAutoTranslateEngineTests
+public class BatchConvertAutoTranslateEngineTests : TestWithFreshSettings
 {
+    [AvaloniaFact]
+    public void ProfilePicker_SwitchesEndpointAndOptionsTogether_WithoutChangingLanguages()
+    {
+        var config = Se.Settings.AutoTranslate;
+        config.OpenAiCompatibleAdvancedApiKey = "hosted-key";
+        config.LlamaCppAdvanced.Prompt = "Original";
+        config.EnsureOpenAiAdvancedProfiles();
+        config.OpenAiAdvancedProfiles.Add(new SeOpenAiAdvancedProfile
+        {
+            Name = "Local",
+            Url = "http://localhost:9000/v1",
+            Model = "local-model",
+            Settings = new SeLlamaCppAdvanced { Prompt = "Movies", BatchSize = 6, RequestJson = "{\"stream\":false}" },
+        });
+
+        var vm = MakeViewModel();
+        var view = ViewAutoTranslate.Make(vm);
+        var picker = view.GetLogicalDescendants().OfType<ComboBox>()
+            .Single(c => AutomationProperties.GetName(c) == Se.Language.General.Profile);
+        vm.SelectedAutoTranslator = vm.AutoTranslators.OfType<OpenAiCompatibleAdvancedTranslate>().Single();
+        Assert.True(vm.AdvancedProfilesVisible);
+        Assert.Equal("Default", picker.SelectedItem);
+        var target = vm.SelectedTargetLanguage;
+        picker.SelectedItem = "Local";
+        Assert.Same(target, vm.SelectedTargetLanguage);
+        Assert.Equal("http://localhost:9000/v1", vm.AutoTranslateUrl);
+        Assert.Equal("local-model", vm.AutoTranslateModel);
+        Assert.Empty(vm.AutoTranslateApiKey);
+        var engine = new OpenAiCompatibleAdvancedTranslate();
+        Assert.Equal("Movies", engine.Settings.Prompt);
+        Assert.Equal(6, engine.Settings.BatchSize);
+        Assert.Equal("{\"stream\":false}", engine.Settings.RequestJson);
+        engine.Settings.Prompt = "Edited";
+        Assert.Equal("Movies", config.OpenAiAdvancedProfiles[1].Settings.Prompt);
+        vm.AdvancedProfiles.SaveCommand.Execute(null);
+        Assert.Equal("Edited", config.OpenAiAdvancedProfiles[1].Settings.Prompt);
+        picker.SelectedItem = "Default";
+        Assert.Equal("hosted-key", vm.AutoTranslateApiKey);
+        Assert.Equal("Original", engine.Settings.Prompt);
+        Assert.NotSame(config.LlamaCppAdvanced, engine.Settings);
+        vm.SelectedAutoTranslator = vm.AutoTranslators.OfType<OllamaAdvancedTranslate>().Single();
+        Assert.False(vm.AdvancedProfilesVisible);
+    }
+
+    [AvaloniaTheory]
+    [InlineData("zho_Hans", "zho_Hant")]
+    [InlineData("zho_Hant", "zho_Hans")]
+    public void ReopenBatch_PreservesNllbScripts(string source, string target)
+    {
+        using var scope = new SettingsScope("Tools.BatchConvert");
+        Se.Settings.Tools.BatchConvert = new SeBatchConvert();
+        var vm = MakeViewModel();
+        var view = ViewAutoTranslate.Make(vm);
+        var engines = view.GetLogicalDescendants().OfType<ComboBox>()
+            .Single(c => AutomationProperties.GetName(c) == Se.Language.General.Engine);
+        engines.SelectedItem = vm.AutoTranslators.OfType<NoLanguageLeftBehindServe>().Single();
+        vm.SelectedSourceLanguage = vm.SourceLanguages.Single(p => p.Code == source);
+        vm.SelectedTargetLanguage = vm.TargetLanguages.Single(p => p.Code == target);
+        vm.StoreTranslationLanguages(Se.Settings.Tools.BatchConvert);
+
+        var reopened = MakeViewModel();
+        var controls = ViewAutoTranslate.Make(reopened).GetLogicalDescendants().OfType<ComboBox>().ToList();
+        Assert.Contains(controls, c => c.SelectedItem == reopened.SelectedSourceLanguage);
+        Assert.Contains(controls, c => c.SelectedItem == reopened.SelectedTargetLanguage);
+        Assert.Equal(source, reopened.SelectedSourceLanguage?.Code);
+        Assert.Equal(target, reopened.SelectedTargetLanguage?.Code);
+    }
+
     [AvaloniaFact]
     public void RemoveFirstTarget_PromotesNextAndKeepsLastTarget()
     {
@@ -72,10 +140,15 @@ public class BatchConvertAutoTranslateEngineTests
         var original = Se.Settings.AutoTranslate.LlamaCppAdvanced;
         try
         {
-            var engines = new AdvancedTranslatorBase[] { new LlamaCppAdvancedTranslate(), new OllamaAdvancedTranslate(), new LmStudioAdvancedTranslate(), new OpenAiCompatibleAdvancedTranslate() };
+            var engines = new AdvancedTranslatorBase[] { new LlamaCppAdvancedTranslate(), new OllamaAdvancedTranslate(), new LmStudioAdvancedTranslate() };
             var replaced = new SeLlamaCppAdvanced { BatchSize = 7 };
             Se.Settings.AutoTranslate.LlamaCppAdvanced = replaced;
 
+            Assert.All(engines, e => Assert.Same(replaced, e.Settings));
+            var compatible = new OpenAiCompatibleAdvancedTranslate();
+            var own = new SeLlamaCppAdvanced { BatchSize = 3 };
+            Se.Settings.AutoTranslate.OpenAiCompatibleAdvancedSettings = own;
+            Assert.Same(own, compatible.Settings);
             Assert.All(engines, e => Assert.Same(replaced, e.Settings));
         }
         finally

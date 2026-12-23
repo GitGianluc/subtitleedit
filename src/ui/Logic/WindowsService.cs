@@ -415,10 +415,12 @@ namespace Nikse.SubtitleEdit.Logic
             ApplyRightToLeftSettings(dialog);
             UiTheme.ApplyScaleToWindow(dialog);
 
-            // Keep the dialog above undocked tool windows (audio visualizer / video player), which
-            // float on top of the main window via the same helper. Without this the dialog opens
-            // behind them in undocked mode. (#11971)
-            KeepTopmostWhileOwnerActive(dialog, owner);
+            // On Windows, let ShowDialog(owner) keep the dialog above its owner. Toggling
+            // Topmost on deactivation can put it above the app the user switched to (#17934).
+            if (!OperatingSystem.IsWindows())
+            {
+                KeepTopmostWhileOwnerActive(dialog, owner);
+            }
 
             // Drop the undocked windows' topmost for the dialog's lifetime and keep OS activation
             // on the dialog, not just top-of-z-order drawing (#13325/#13405).
@@ -548,6 +550,18 @@ namespace Nikse.SubtitleEdit.Logic
         public static void RegisterUndockedTopmostSetter(Action<bool>? setTopmost)
         {
             _setUndockedWindowsTopmost = setTopmost;
+        }
+
+        /// <summary>
+        /// Clears the callback if it is still <paramref name="setTopmost"/>; a newer window may
+        /// have registered its own since.
+        /// </summary>
+        public static void UnregisterUndockedTopmostSetter(Action<bool> setTopmost)
+        {
+            if (_setUndockedWindowsTopmost == setTopmost)
+            {
+                _setUndockedWindowsTopmost = null;
+            }
         }
 
         /// <summary>

@@ -1,4 +1,5 @@
-﻿using Nikse.SubtitleEdit.Core.Common;
+﻿using System.Xml.Linq;
+using Nikse.SubtitleEdit.Core.Common;
 using Nikse.SubtitleEdit.Core.SubtitleFormats;
 
 namespace LibSETests.SubtitleFormats;
@@ -6,6 +7,118 @@ namespace LibSETests.SubtitleFormats;
 [Collection("NonParallelTests")]
 public class TimedTextImsc11Test
 {
+    [Fact]
+    public void NewFileUsesRowAnchorsAndColumnAlignmentForAllNineRegions()
+    {
+        var doc = XDocument.Parse(new TimedTextImsc11().ToText(new Subtitle(), "test"));
+        XNamespace tts = "http://www.w3.org/ns/ttml#styling";
+        var regions = doc.Descendants(doc.Root!.Name.Namespace + "region")
+            .ToDictionary(r => r.Attribute(XNamespace.Xml + "id")!.Value);
+        Assert.Equal(9, regions.Count);
+
+        foreach (var (row, origin, anchor) in new[]
+                 {
+                     ("top", "10% 10%", "before"),
+                     ("center", "10% 30%", "center"),
+                     ("bottom", "10% 50%", "after"),
+                 })
+        {
+            foreach (var (column, align) in new[] { ("Left", "start"), ("Center", "center"), ("Right", "end") })
+            {
+                var region = regions[$"region.{row}{column}"];
+                Assert.Equal(origin, region.Attribute(tts + "origin")?.Value);
+                Assert.Equal("80% 40%", region.Attribute(tts + "extent")?.Value);
+                Assert.Equal(anchor, region.Attribute(tts + "displayAlign")?.Value);
+                Assert.Equal(align, region.Attribute(tts + "textAlign")?.Value);
+            }
+        }
+    }
+
+    [Fact]
+    public void SimultaneousCuesKeepDistinctRegionsAndLineBreaksOnRoundTrip()
+    {
+        var format = new TimedTextImsc11();
+        var subtitle = new Subtitle();
+        subtitle.Paragraphs.Add(new Paragraph(@"{\an9}Top", 1000, 3000));
+        subtitle.Paragraphs.Add(new Paragraph(@"{\an4}Middle", 1000, 3000));
+        subtitle.Paragraphs.Add(new Paragraph("Bottom" + Environment.NewLine + "Second line", 1000, 3000));
+
+        var loaded = new Subtitle();
+        format.LoadSubtitle(loaded, format.ToText(subtitle, "test").SplitToLines(), "test.ttml");
+        var doc = XDocument.Parse(format.ToText(loaded, "test"));
+        var tt = doc.Root!.Name.Namespace;
+        var cues = doc.Descendants(tt + "p").ToArray();
+        Assert.Equal(new[] { "region.topRight", "region.centerLeft", "region.bottomCenter" },
+            cues.Select(p => p.Attribute("region")?.Value));
+        Assert.Single(cues[2].Elements(tt + "br"));
+    }
+
+    [Fact]
+    public void EditingTextKeepsLegacyBottomCenterGeometryAndAlignment()
+    {
+        const string xml = """
+            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:tts="http://www.w3.org/ns/ttml#styling">
+              <head><layout>
+                <region xml:id="region.bottomCenter" tts:origin="17.583% 73.414%" tts:extent="64.844% 16.667%" tts:displayAlign="center" tts:textAlign="center"/>
+              </layout></head>
+              <body><div><p begin="00:00:01.000" end="00:00:02.000" region="region.bottomCenter">Hello</p></div></body>
+            </tt>
+            """;
+        var format = new TimedTextImsc11();
+        var subtitle = new Subtitle();
+        format.LoadSubtitle(subtitle, xml.SplitToLines(), "test.ttml");
+        Assert.Single(subtitle.Paragraphs).Text = "Edited";
+        var saved = XDocument.Parse(format.ToText(subtitle, "test"));
+        var tt = saved.Root!.Name.Namespace;
+        var region = Assert.Single(saved.Descendants(tt + "region"));
+        Assert.True(XNode.DeepEquals(XDocument.Parse(xml).Descendants(tt + "region").Single(), region));
+        Assert.Equal("region.bottomCenter", saved.Descendants(tt + "p").Single().Attribute("region")?.Value);
+
+        subtitle.Paragraphs[0].Text = @"{\an9}Moved";
+        var moved = XDocument.Parse(format.ToText(subtitle, "test"));
+        Assert.Equal("region.topRight", moved.Descendants(tt + "p").Single().Attribute("region")?.Value);
+        var regions = moved.Descendants(tt + "region").ToDictionary(r => r.Attribute(XNamespace.Xml + "id")!.Value);
+        Assert.Equal(2, regions.Count);
+        Assert.True(XNode.DeepEquals(region, regions["region.bottomCenter"]));
+        Assert.Contains("region.topRight", regions.Keys);
+    }
+
+    [Theory]
+    [InlineData("lower", "70%", "")]
+    [InlineData("upper", "5%", @"{\an8}")]
+    public void PreserveCustomRegionAfterEditingText(string id, string y, string tag)
+    {
+        var format = new TimedTextImsc11();
+        var xml = $"""
+            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:tts="http://www.w3.org/ns/ttml#styling">
+              <head><layout>
+                <region xml:id="{id}" tts:origin="10% {y}" tts:extent="80% 15%" tts:displayAlign="before"/>
+              </layout></head>
+              <body region="region.centerCenter"><div>
+                <p begin="00:00:01.000" end="00:00:02.000" region="{id}">Hello</p>
+              </div></body>
+            </tt>
+            """;
+        var subtitle = new Subtitle();
+        format.LoadSubtitle(subtitle, xml.SplitToLines(), "test.ttml");
+        var cue = Assert.Single(subtitle.Paragraphs);
+        Assert.Equal(tag + "Hello", cue.Text);
+        cue.Text += "!";
+
+        string SavedRegion()
+        {
+            var doc = XDocument.Parse(format.ToText(subtitle, "test"));
+            return Assert.Single(doc.Descendants(doc.Root!.Name.Namespace + "p")).Attribute("region")!.Value;
+        }
+
+        Assert.Equal(id, SavedRegion());
+        cue.Text = @"{\an9}Hello!";
+        Assert.Equal("region.topRight", SavedRegion());
+        cue.Region = "missing";
+        cue.Text = "Hello!";
+        Assert.Equal("region.centerCenter", SavedRegion());
+    }
+
     [Fact]
     public void Italic_Trailing_Space_Preserved()
     {
@@ -87,7 +200,7 @@ public class TimedTextImsc11Test
             Assert.Contains("xml:id=\"style.center\" tts:color=\"#00ff00\"", xml);
             Assert.Contains("xml:id=\"region.bottomCenter\" tts:origin=\"10% 70%\"", xml);
             Assert.DoesNotContain("xml:id=\"style.center\" tts:color=\"#ffffff\"", xml);
-            Assert.DoesNotContain("xml:id=\"region.bottomCenter\" tts:origin=\"17.583% 73.414%\"", xml);
+            Assert.DoesNotContain("xml:id=\"region.bottomCenter\" tts:origin=\"10% 50%\"", xml);
             Assert.Contains("<body style=\"style.center\" region=\"region.bottomCenter\">", xml);
             Assert.Contains("<p begin=\"00:00:01.000\" end=\"00:00:02.000\" region=\"region.bottomCenter\">", xml);
             Assert.Contains("<p begin=\"00:00:03.000\" end=\"00:00:04.000\" region=\"region.topCenter\">", xml);

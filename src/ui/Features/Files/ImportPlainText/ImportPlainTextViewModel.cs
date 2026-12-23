@@ -377,7 +377,7 @@ public partial class ImportPlainTextViewModel : ObservableObject, IClosingCleanu
 
         if (string.IsNullOrEmpty(_videoFileName) || !File.Exists(_videoFileName))
         {
-            var picked = await _fileHelper.PickOpenVideoFile(Window, "Open video file for transcription");
+            var picked = await _fileHelper.PickOpenVideoFile(Window, "Open video file for transcription", lastOpenedFilePath: _videoFileName);
             if (string.IsNullOrEmpty(picked))
             {
                 return;
@@ -438,7 +438,7 @@ public partial class ImportPlainTextViewModel : ObservableObject, IClosingCleanu
 
         if (string.IsNullOrEmpty(_videoFileName) || !File.Exists(_videoFileName))
         {
-            var picked = await _fileHelper.PickOpenVideoFile(Window, "Open video file to align against");
+            var picked = await _fileHelper.PickOpenVideoFile(Window, "Open video file to align against", lastOpenedFilePath: _videoFileName);
             if (string.IsNullOrEmpty(picked))
             {
                 return;
@@ -783,7 +783,7 @@ public partial class ImportPlainTextViewModel : ObservableObject, IClosingCleanu
             return;
         }
 
-        var fileName = await _fileHelper.PickOpenFile(Window, "Choose text file", Se.Language.General.TextFiles, ".txt", Se.Language.General.TextFiles);
+        var fileName = await _fileHelper.PickOpenFile(Window, "Choose text file", Se.Language.General.TextFiles, ".txt", Se.Language.General.TextFiles, folderKey: "plain-text");
         if (string.IsNullOrEmpty(fileName))
         {
             return;

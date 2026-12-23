@@ -116,6 +116,7 @@ public partial class BatchConvertViewModel : ObservableObject, IClosingCleanup
     [ObservableProperty] private bool _formattingRemoveBold;
     [ObservableProperty] private bool _formattingRemoveUnderline;
     [ObservableProperty] private bool _formattingRemoveFontTags;
+    [ObservableProperty] private bool _formattingRemoveFontSize;
     [ObservableProperty] private bool _formattingRemoveAlignmentTags;
     [ObservableProperty] private bool _formattingRemoveColors;
 
@@ -204,6 +205,7 @@ public partial class BatchConvertViewModel : ObservableObject, IClosingCleanup
     internal Action? RefreshAutoTranslateEngineDots { get; set; }
 
     // Fix common errors
+    public MarkupRepair.MarkupOptions MarkupOptions { get; } = new();
     [ObservableProperty] private FixCommonErrors.ProfileDisplayItem? _fixCommonErrorsProfile;
 
     // Merge lines with same text
@@ -369,6 +371,9 @@ public partial class BatchConvertViewModel : ObservableObject, IClosingCleanup
     private readonly System.Timers.Timer _filesTimer;
     private bool _isFilesDirty;
     private volatile bool _isClosing;
+    public OpenAiAdvancedProfilesViewModel AdvancedProfiles { get; }
+    [ObservableProperty] private bool _advancedProfilesVisible;
+
     private readonly IWindowService _windowService;
     private readonly IFileHelper _fileHelper;
     private readonly IFolderHelper _folderHelper;
@@ -398,6 +403,9 @@ public partial class BatchConvertViewModel : ObservableObject, IClosingCleanup
         IPluginRunner pluginRunner)
     {
         _windowService = windowService;
+        AdvancedProfiles = new OpenAiAdvancedProfilesViewModel(windowService, () => Window,
+            () => (AutoTranslateUrl, AutoTranslateApiKey, AutoTranslateModel),
+            profile => (AutoTranslateUrl, AutoTranslateApiKey, AutoTranslateModel) = (profile.Url, profile.ApiKey, profile.Model));
         _fileHelper = fileHelper;
         _batchConverter = batchConverter;
         _folderHelper = folderHelper;
@@ -568,7 +576,6 @@ public partial class BatchConvertViewModel : ObservableObject, IClosingCleanup
             new CrispAsrMadladTranslate(),
         ];
         SelectedAutoTranslator = AutoTranslators[0];
-        OnAutoTranslatorChanged();
 
         SelectedFromFrameRate = FromFrameRates[0];
         SelectedToFrameRate = ToFrameRates[1];
@@ -833,6 +840,14 @@ public partial class BatchConvertViewModel : ObservableObject, IClosingCleanup
         return displayProfiles.First();
     }
 
+    internal void StoreTranslationLanguages(SeBatchConvert settings)
+    {
+        settings.AutoTranslateEngine = SelectedAutoTranslator.Name;
+        settings.AutoTranslateSourceLanguage = SelectedSourceLanguage?.Code ?? "auto";
+        settings.AutoTranslateTargetLanguage = SelectedTargetLanguage?.Code ?? "en";
+        settings.AutoTranslateExtraTargetLanguages = string.Join(",", GetExtraTargetLanguages().Select(p => p.Code));
+    }
+
     private void SaveSettings()
     {
         Se.Settings.Tools.BatchConvert.TargetFormat = SelectedTargetFormat ?? TargetFormats.First();
@@ -851,10 +866,7 @@ public partial class BatchConvertViewModel : ObservableObject, IClosingCleanup
         Se.Settings.Tools.BatchConvert.AdjustDurationSeconds = AdjustSeconds;
         Se.Settings.Tools.BatchConvert.AdjustDurationPercentage = AdjustPercent;
 
-        Se.Settings.Tools.BatchConvert.AutoTranslateEngine = SelectedAutoTranslator.Name;
-        Se.Settings.Tools.BatchConvert.AutoTranslateSourceLanguage = SelectedSourceLanguage?.TwoLetterIsoLanguageName ?? "auto";
-        Se.Settings.Tools.BatchConvert.AutoTranslateTargetLanguage = SelectedTargetLanguage?.TwoLetterIsoLanguageName ?? "en";
-        Se.Settings.Tools.BatchConvert.AutoTranslateExtraTargetLanguages = string.Join(",", GetExtraTargetLanguages().Select(p => p.Code));
+        StoreTranslationLanguages(Se.Settings.Tools.BatchConvert);
         Se.Settings.Tools.BatchConvert.LlamaCppUseRemoteServer = LlamaCppUseRemoteServer;
 
         // Change casing
@@ -958,12 +970,15 @@ public partial class BatchConvertViewModel : ObservableObject, IClosingCleanup
         Se.Settings.Tools.BatchConvert.BeautifyTimeCodesUseFixedFrameRate = BeautifyTimeCodesUseFixedFrameRate;
         Se.Settings.Tools.BatchConvert.BeautifyTimeCodesFixedFrameRate = SelectedBeautifyTimeCodesFrameRate;
 
-        // Remove formatting
+        // Formatting
+        Se.Settings.Tools.BatchConvert.FixMarkup = MarkupOptions.Selected;
+
         Se.Settings.Tools.BatchConvert.FormattingRemoveAll = FormattingRemoveAll;
         Se.Settings.Tools.BatchConvert.FormattingRemoveItalic = FormattingRemoveItalic;
         Se.Settings.Tools.BatchConvert.FormattingRemoveBold = FormattingRemoveBold;
         Se.Settings.Tools.BatchConvert.FormattingRemoveUnderline = FormattingRemoveUnderline;
         Se.Settings.Tools.BatchConvert.FormattingRemoveFontTags = FormattingRemoveFontTags;
+        Se.Settings.Tools.BatchConvert.FormattingRemoveFontSize = FormattingRemoveFontSize;
         Se.Settings.Tools.BatchConvert.FormattingRemoveAlignmentTags = FormattingRemoveAlignmentTags;
         Se.Settings.Tools.BatchConvert.FormattingRemoveColorTags = FormattingRemoveColors;
 
@@ -1185,11 +1200,13 @@ public partial class BatchConvertViewModel : ObservableObject, IClosingCleanup
         // 0 and the function inserted no gap at all.
         MinGapMs = Se.Settings.Tools.ApplyMinGapMilliseconds;
 
+        MarkupOptions.Load(Se.Settings.Tools.BatchConvert.FixMarkup);
         FormattingRemoveAll = Se.Settings.Tools.BatchConvert.FormattingRemoveAll;
         FormattingRemoveItalic = Se.Settings.Tools.BatchConvert.FormattingRemoveItalic;
         FormattingRemoveBold = Se.Settings.Tools.BatchConvert.FormattingRemoveBold;
         FormattingRemoveUnderline = Se.Settings.Tools.BatchConvert.FormattingRemoveUnderline;
         FormattingRemoveFontTags = Se.Settings.Tools.BatchConvert.FormattingRemoveFontTags;
+        FormattingRemoveFontSize = Se.Settings.Tools.BatchConvert.FormattingRemoveFontSize;
         FormattingRemoveAlignmentTags = Se.Settings.Tools.BatchConvert.FormattingRemoveAlignmentTags;
         FormattingRemoveColors = Se.Settings.Tools.BatchConvert.FormattingRemoveColorTags;
 
@@ -1697,7 +1714,7 @@ public partial class BatchConvertViewModel : ObservableObject, IClosingCleanup
                 }
 
                 var end = DateTime.UtcNow.Ticks;
-                var elapsed = new TimeSpan(end - start).TotalMilliseconds;
+                var elapsed = FormatElapsed(new TimeSpan(end - start));
                 var message = failedCount > 0
                     ? string.Format(Se.Language.Tools.BatchConvert.XConvertedYFailedInZ, convertedCount, failedCount, elapsed)
                     : string.Format(Se.Language.General.XFilesConvertedInY, convertedCount, elapsed);
@@ -2865,6 +2882,20 @@ public partial class BatchConvertViewModel : ObservableObject, IClosingCleanup
     /// The path a folder actually points at: the final symlink/junction target for links, the
     /// full path otherwise. Used to detect when two folders in a walk are the same directory.
     /// </summary>
+    /// <summary>"48.2 s", "3:07" or "1:02:05" - the summary used to show raw milliseconds.</summary>
+    internal static string FormatElapsed(TimeSpan elapsed)
+    {
+        if (elapsed.TotalSeconds < 59.95)
+        {
+            return elapsed.TotalSeconds.ToString("0.0", CultureInfo.CurrentCulture) + " s";
+        }
+
+        var rounded = TimeSpan.FromSeconds(Math.Round(elapsed.TotalSeconds));
+        return rounded.TotalHours >= 1
+            ? $"{(int)rounded.TotalHours}:{rounded.Minutes:00}:{rounded.Seconds:00}"
+            : $"{rounded.Minutes}:{rounded.Seconds:00}";
+    }
+
     private static string ResolveFolderKey(string path)
     {
         try
@@ -3433,7 +3464,8 @@ public partial class BatchConvertViewModel : ObservableObject, IClosingCleanup
 
         await _windowService.ShowDialogAsync<LlamaCppAdvancedSettingsWindow, LlamaCppAdvancedSettingsViewModel>(
             Window,
-            vm => vm.Initialize(null, SelectedSourceLanguage?.Code, SelectedTargetLanguage?.Code));
+            vm => vm.Initialize(null, SelectedSourceLanguage?.Code, SelectedTargetLanguage?.Code,
+                (SelectedAutoTranslator as OpenAiCompatibleAdvancedTranslate)?.Settings));
     }
 
     /// <summary>
@@ -3579,7 +3611,8 @@ public partial class BatchConvertViewModel : ObservableObject, IClosingCleanup
     [RelayCommand]
     private async Task ShowTransportStreamSettings()
     {
-        await _windowService.ShowDialogAsync<BatchConvertTsSettingsWindow, BatchConvertTsSettingsViewModel>(Window!);
+        await _windowService.ShowDialogAsync<BatchConvertTsSettingsWindow, BatchConvertTsSettingsViewModel>(Window!,
+            vm => vm.Initialize((SelectedBatchItem ?? BatchItems.FirstOrDefault())?.FileName));
     }
 
     [RelayCommand]
@@ -3949,6 +3982,7 @@ public partial class BatchConvertViewModel : ObservableObject, IClosingCleanup
                 AddAlignmentValue = SelectedAlignmentTagOption?.Code ?? "an2",
             },
 
+            FixMarkup = activeFunctions.Contains(BatchConvertFunctionType.FixMarkup) ? MarkupOptions.Selected : MarkupFixes.None,
             RemoveFormatting = new BatchConvertConfig.RemoveFormattingSettings
             {
                 IsActive = activeFunctions.Contains(BatchConvertFunctionType.RemoveFormatting),
@@ -3958,6 +3992,7 @@ public partial class BatchConvertViewModel : ObservableObject, IClosingCleanup
                 RemoveUnderline = FormattingRemoveUnderline,
                 RemoveColor = FormattingRemoveColors,
                 RemoveFontName = FormattingRemoveFontTags,
+                RemoveFontSize = FormattingRemoveFontSize,
                 RemoveAlignment = FormattingRemoveAlignmentTags,
             },
 
@@ -4600,8 +4635,12 @@ public partial class BatchConvertViewModel : ObservableObject, IClosingCleanup
             : models;
     }
 
+    // Settings and presets can select an engine before its ComboBox exists.
+    partial void OnSelectedAutoTranslatorChanged(IAutoTranslator value) => OnAutoTranslatorChanged();
+
     internal void OnAutoTranslatorChanged()
     {
+        AdvancedProfilesVisible = SelectedAutoTranslator is OpenAiCompatibleAdvancedTranslate;
         var engine = SelectedAutoTranslator;
 
         AutoTranslateModelIsVisible = engine is OllamaTranslate or OllamaAdvancedTranslate or LmStudioAdvancedTranslate;
@@ -4696,6 +4735,7 @@ public partial class BatchConvertViewModel : ObservableObject, IClosingCleanup
         }
         else if (engine is OpenAiCompatibleAdvancedTranslate)
         {
+            AdvancedProfiles.Load();
             // Url, key and model as for OpenAI Compatible above, from its own settings.
             AutoTranslateModel = Se.Settings.AutoTranslate.OpenAiCompatibleAdvancedModel;
             AutoTranslateModelBrowseIsVisible = true;

@@ -1,10 +1,14 @@
-﻿using Avalonia.Headless.XUnit;
+﻿using Avalonia;
+using Avalonia.Headless.XUnit;
 using Avalonia.Threading;
 using Microsoft.Extensions.DependencyInjection;
 using Nikse.SubtitleEdit;
 using Nikse.SubtitleEdit.Controls.AudioVisualizerControl;
 using Nikse.SubtitleEdit.Controls.VideoPlayer;
 using Nikse.SubtitleEdit.Features.Main;
+using Nikse.SubtitleEdit.Logic;
+using Nikse.SubtitleEdit.Logic.Config;
+using Nikse.SubtitleEdit.Logic.Media;
 using Nikse.SubtitleEdit.Logic.VideoPlayers;
 using Nikse.SubtitleEdit.Logic.VideoPlayers.LibMpvDynamic;
 using System.Diagnostics;
@@ -126,6 +130,45 @@ public class PlayheadResumeFromCursorTests : IDisposable
         public bool SupportsPlaybackRestartEvents => true;
         public bool HasPlaybackRestartedSince(long stopwatchTimestamp) =>
             _restartTimestamp is { } ts && ts >= stopwatchTimestamp;
+    }
+
+    [AvaloniaTheory]
+    [InlineData(true, 3)]
+    [InlineData(false, 1)]
+    public void PlayFromSelection_SeeksFromSelectedRowAndClearsLoop(bool next, int expected)
+    {
+        var (vm, vp, player) = MakeViewModelWithPlayer(cursorSeconds: 10, rawSeconds: 10);
+        vm.Subtitles.Clear();
+        for (var i = 1; i <= 3; i++)
+        {
+            vm.Subtitles.Add(new SubtitleLineViewModel { StartTime = TimeSpan.FromSeconds(i), EndTime = TimeSpan.FromSeconds(i + 0.5) });
+        }
+
+        vm.SubtitleGrid.ItemsSource = vm.Subtitles;
+        vm.SubtitleGrid.SelectedItem = vm.Subtitles[0];
+        vm.PlayNextAndLoopCommand.Execute(null);
+        Assert.NotNull(GetField<object>(vm, "_playSelectionItem"));
+        player.LandSeek();
+        // Keep both clocks away from row 2 so playhead-based navigation would fail.
+        player.SetObservedPosition(10);
+        vp.SetPositionDisplayOnly(10);
+        Assert.Same(vm.Subtitles[1], vm.SubtitleGrid.SelectedItem);
+
+        var command = next ? vm.PlayNextFromSelectionCommand : vm.PlayPreviousFromSelectionCommand;
+        var shortcut = Assert.Single(ShortcutsMain.GetAllShortcuts(vm), s => s.Action == command);
+        Assert.Empty(shortcut.Keys);
+        shortcut.Action.Execute(null);
+
+        Assert.Same(vm.Subtitles[expected - 1], vm.SubtitleGrid.SelectedItem);
+        Assert.Equal((double)expected, player.SeekTarget);
+        Assert.True(player.IsPlaying);
+        Assert.Null(GetField<object>(vm, "_playSelectionItem"));
+
+        // At the first or last row, repeating the command must leave playback alone.
+        var seeks = player.SeekCount;
+        shortcut.Action.Execute(null);
+        Assert.Equal(seeks, player.SeekCount);
+        Assert.True(player.IsPlaying);
     }
 
     [AvaloniaFact]
@@ -348,6 +391,47 @@ public class PlayheadResumeFromCursorTests : IDisposable
 
         player.SetObservedPosition(5.12);
         Assert.Equal(5.12, Tick(vm, vp, isPlaying: true), 2);
+    }
+
+    [AvaloniaTheory]
+    [InlineData(8.100, 8.330)]
+    [InlineData(8.330, 8.100)]
+    [InlineData(213.851, 214.000)]
+    [InlineData(8.100, 8.700)]
+    public void DoubleClickAndPause_PreservesNearbySubtitleSeekAfterPauseSettles(double from, double to)
+    {
+        var (vm, vp, player) = MakeViewModelWithPlayer(from, from);
+        vp.Duration = 300;
+        var general = Se.Settings.General;
+        var original = general.SubtitleDoubleClickAction;
+        var originalMode = Se.Settings.Waveform.JumpPosition;
+        try
+        {
+            Se.Settings.Waveform.JumpPosition = WaveformJumpPosition.NearLeftEdge;
+            vm.AudioVisualizer = new AudioVisualizer { WavePeaks = new WavePeakData2(100, new WavePeak2[30000]) };
+            vm.AudioVisualizer.Measure(new Size(1000, 100));
+            vm.AudioVisualizer.Arrange(new Rect(0, 0, 1000, 100));
+            general.SubtitleDoubleClickAction = SubtitleDoubleClickActionType.GoToSubtitleAndPause.ToString();
+            vm.Subtitles.Clear();
+            vm.Subtitles.Add(new SubtitleLineViewModel { StartTime = TimeSpan.FromSeconds(to), EndTime = TimeSpan.FromSeconds(to + 2) });
+            vm.SubtitleGrid.ItemsSource = vm.Subtitles;
+            vm.SubtitleGrid.SelectedItem = vm.Subtitles[0];
+            vm.OnSubtitleGridDoubleTapped(vm.SubtitleGrid);
+            Assert.Equal(to, player.SeekTarget ?? -1, 4);
+            Assert.Equal(to - 0.7, vm.AudioVisualizer.StartPositionSeconds, 4); // 7% of the ten-second view
+            Assert.Equal(to, GetField<double>(vm, "_pausedCenterLastSeconds"), 4);
+            player.LandSeek();
+            Tick(vm, vp, false);
+            // Advance past the pause settle delay. The old cursor must not undo the seek (#17826).
+            SetField(vm, "_playheadLastRawChangeTs", Stopwatch.GetTimestamp() - Stopwatch.Frequency);
+            Assert.Equal(to, Tick(vm, vp, false), 4);
+            Assert.Equal(to, player.SeekTarget ?? -1, 4);
+        }
+        finally
+        {
+            general.SubtitleDoubleClickAction = original;
+            Se.Settings.Waveform.JumpPosition = originalMode;
+        }
     }
 
     private (MainViewModel Vm, VideoPlayerControl Vp, FakeVideoPlayer Player) MakeViewModelWithPlayer(double cursorSeconds, double rawSeconds)

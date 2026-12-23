@@ -28,7 +28,6 @@ public static class ViewAutoTranslate
         cbEngines.DataContext = vm;
         cbEngines.Bind(ComboBox.ItemsSourceProperty, new Binding(nameof(vm.AutoTranslators)));
         cbEngines.Bind(ComboBox.SelectedItemProperty, new Binding(nameof(vm.SelectedAutoTranslator)) { Mode = BindingMode.TwoWay });
-        cbEngines.SelectionChanged += (s, e) => vm.OnAutoTranslatorChanged();
 
         // Install-status dots for the engines Subtitle Edit downloads itself, same as in the
         // Auto-translate window. Re-assigning the template is what re-evaluates them, so the view
@@ -192,8 +191,12 @@ public static class ViewAutoTranslate
         DockPanel.SetDock(buttonReveal, Dock.Right);
         var panelApiKey = new DockPanel { Children = { buttonReveal, textBoxApiKey } };
 
+        var profiles = OpenAiAdvancedProfileBar.Make(vm.AdvancedProfiles);
+        profiles.Bind(Control.IsEnabledProperty, new Binding(nameof(vm.IsConverting)) { Converter = InverseBooleanConverter.Instance });
+
         return FunctionViewChrome.MakePanel(vm, Se.Language.General.AutoTranslate,
             FunctionViewChrome.MakeRow(Se.Language.General.Engine, panelEngineRow),
+            FunctionViewChrome.MakeRow(Se.Language.General.Profile, profiles, nameof(vm.AdvancedProfilesVisible)),
             switchLlamaCppRemote,
             rowModel,
             FunctionViewChrome.MakeRow(Se.Language.General.From, sourceLangCombo),

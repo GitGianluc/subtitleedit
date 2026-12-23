@@ -4,6 +4,7 @@ using Avalonia.Platform.Storage;
 using Nikse.SubtitleEdit.Core.Common;
 using Nikse.SubtitleEdit.Core.SubtitleFormats;
 using Nikse.SubtitleEdit.Logic.Config;
+using Nikse.SubtitleEdit.UiLogic.Media;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -15,7 +16,7 @@ namespace Nikse.SubtitleEdit.Logic.Media
 {
     public class FileHelper : IFileHelper
     {
-        public async Task<string> PickOpenFile(Visual sender, string title, string extensionTitle, string extension, string extensionTitle2 = "", string extension2 = "", string? suggestedStartFolder = null)
+        public async Task<string> PickOpenFile(Visual sender, string title, string extensionTitle, string extension, string extensionTitle2 = "", string extension2 = "", string? suggestedStartFolder = null, string? folderKey = null)
         {
             // Get top level from the current control. Alternatively, you can use Window reference instead.
             var topLevel = TopLevel.GetTopLevel(sender)!;
@@ -52,23 +53,7 @@ namespace Nikse.SubtitleEdit.Logic.Media
                 FileTypeFilter = fileTypes,
             };
 
-            if (!string.IsNullOrEmpty(suggestedStartFolder) && Directory.Exists(suggestedStartFolder))
-            {
-                try
-                {
-                    var folder = await topLevel.StorageProvider.TryGetFolderFromPathAsync(suggestedStartFolder);
-                    if (folder != null)
-                    {
-                        options.SuggestedStartLocation = folder;
-                    }
-                }
-                catch
-                {
-                }
-            }
-
-            // Start async operation to open the dialog.
-            var files = await NativePickers.OpenFilePickerAsync(topLevel, options);
+            var files = await OpenFilePicker(topLevel, options, folderKey ?? LastOpenFolders.GetKind(patterns), suggestedStartFolder);
 
             if (files.Count >= 1)
             {
@@ -99,13 +84,14 @@ namespace Nikse.SubtitleEdit.Logic.Media
                 });
             }
 
-            // Start async operation to open the dialog.
-            var files = await NativePickers.OpenFilePickerAsync(topLevel, new FilePickerOpenOptions
+            var options = new FilePickerOpenOptions
             {
                 Title = title,
                 AllowMultiple = true,
                 FileTypeFilter = fileTypes,
-            });
+            };
+
+            var files = await OpenFilePicker(topLevel, options, LastOpenFolders.GetKind(extensions), null);
 
             return files.Select(p => p.Path.LocalPath).ToArray();
         }
@@ -121,26 +107,7 @@ namespace Nikse.SubtitleEdit.Logic.Media
                 FileTypeFilter = MakeOpenSubtitleFilter(includeVideoFiles, includeSpreadsheets),
             };
 
-            if (!string.IsNullOrEmpty(lastOpenedFilePath))
-            {
-                var lastDir = Path.GetDirectoryName(lastOpenedFilePath);
-                if (!string.IsNullOrEmpty(lastDir))
-                {
-                    try
-                    {
-                        var folder = await topLevel.StorageProvider.TryGetFolderFromPathAsync(lastDir);
-                        if (folder != null)
-                        {
-                            options.SuggestedStartLocation = folder;
-                        }
-                    }
-                    catch
-                    {
-                    }
-                }
-            }
-
-            var files = await NativePickers.OpenFilePickerAsync(topLevel, options);
+            var files = await OpenFilePicker(topLevel, options, LastOpenFolders.Subtitles, Path.GetDirectoryName(lastOpenedFilePath));
 
             if (files.Count >= 1)
             {
@@ -161,28 +128,37 @@ namespace Nikse.SubtitleEdit.Logic.Media
                 FileTypeFilter = MakeOpenSubtitleFilter(includeVideoFiles),
             };
 
-            if (!string.IsNullOrEmpty(lastOpenedFilePath))
+            var files = await OpenFilePicker(topLevel, options, LastOpenFolders.Subtitles, Path.GetDirectoryName(lastOpenedFilePath));
+
+            return files.Select(p => p.Path.LocalPath).ToArray();
+        }
+
+        /// <summary>
+        /// Opens the picker in <paramref name="suggestedFolder"/>, or else in the folder the same
+        /// kind of file was last opened from, and remembers the folder of the picked file.
+        /// </summary>
+        private static async Task<IReadOnlyList<IStorageFile>> OpenFilePicker(TopLevel topLevel, FilePickerOpenOptions options, string kind, string? suggestedFolder)
+        {
+            var startFolder = LastOpenFolders.GetStartFolder(kind, suggestedFolder);
+            if (startFolder != null)
             {
-                var lastDir = Path.GetDirectoryName(lastOpenedFilePath);
-                if (!string.IsNullOrEmpty(lastDir))
+                try
                 {
-                    try
-                    {
-                        var folder = await topLevel.StorageProvider.TryGetFolderFromPathAsync(lastDir);
-                        if (folder != null)
-                        {
-                            options.SuggestedStartLocation = folder;
-                        }
-                    }
-                    catch
-                    {
-                    }
+                    options.SuggestedStartLocation = await topLevel.StorageProvider.TryGetFolderFromPathAsync(startFolder);
+                }
+                catch
+                {
+                    // ignore - the picker falls back to its default folder
                 }
             }
 
             var files = await NativePickers.OpenFilePickerAsync(topLevel, options);
+            if (files.Count > 0)
+            {
+                LastOpenFolders.Remember(kind, files[0].Path.LocalPath);
+            }
 
-            return files.Select(p => p.Path.LocalPath).ToArray();
+            return files;
         }
 
         /// <summary>
@@ -310,6 +286,8 @@ namespace Nikse.SubtitleEdit.Logic.Media
         {
             var topLevel = TopLevel.GetTopLevel(sender)!;
             var allowedExtensions = GetFormatExtensions(currentFormat);
+            var originalPath = suggestedFileName;
+            suggestedFileName = FileNameLengthHelper.Suggest(suggestedFileName, currentFormat.Extension);
             var options = new FilePickerSaveOptions
             {
                 Title = title,
@@ -320,7 +298,7 @@ namespace Nikse.SubtitleEdit.Logic.Media
                 DefaultExtension = currentFormat.Extension.TrimStart('.')
             };
 
-            await SetSuggestedStartLocation(topLevel, options, suggestedFileName);
+            await SetSuggestedStartLocation(topLevel, options, originalPath);
 
             for (var attempt = 0; ; attempt++)
             {
@@ -350,22 +328,23 @@ namespace Nikse.SubtitleEdit.Logic.Media
             var filePickerFileTypes = MakeSaveFilePickerAllFileTypes(currentFormat);
             var defaultChoice = filePickerFileTypes
                 .FirstOrDefault(f => f.Name == currentFormat.Name);
+            var originalPath = suggestedFileName;
+            suggestedFileName = FileNameLengthHelper.Suggest(suggestedFileName, currentFormat.Extension);
             var options = new FilePickerSaveOptions
             {
                 Title = title,
-                // Pre-fill with the same extension rule the result goes through below
-                // (AddMissingExtension), so under the document portal the granted name is
-                // final-safe when the user keeps the suggestion (see NeedsPortalGrantedName).
+                // KDE may treat a language suffix as the extension (#17880). The document
+                // portal also needs the complete name before granting write access.
                 SuggestedFileName = OperatingSystem.IsMacOS()
                     ? MakeMacSuggestedFileName(suggestedFileName, currentFormat.Extension)
-                    : DocumentPortal.IsSandboxed
-                        ? AddMissingExtension(Path.GetFileName(suggestedFileName), currentFormat.Extension)
+                    : OperatingSystem.IsLinux() || DocumentPortal.IsSandboxed
+                        ? MakeLinuxSuggestedFileName(suggestedFileName, currentFormat.Extension)
                         : Path.GetFileName(suggestedFileName),
                 FileTypeChoices = filePickerFileTypes,
                 SuggestedFileType = defaultChoice,
             };
 
-            await SetSuggestedStartLocation(topLevel, options, suggestedFileName);
+            await SetSuggestedStartLocation(topLevel, options, originalPath);
 
             for (var attempt = 0; ; attempt++)
             {
@@ -440,6 +419,11 @@ namespace Nikse.SubtitleEdit.Logic.Media
         {
             var name = Path.GetFileName(suggestedFileName);
             return DocumentPortal.IsSandboxed ? EnsureExtension(name, allowedExtensions) : name;
+        }
+
+        internal static string MakeLinuxSuggestedFileName(string suggestedFileName, string extension)
+        {
+            return AddMissingExtension(Path.GetFileName(suggestedFileName), extension);
         }
 
         private static string MakeMacSuggestedFileName(string suggestedFileName, string extension)
@@ -602,7 +586,7 @@ namespace Nikse.SubtitleEdit.Logic.Media
             var options = new FilePickerSaveOptions
             {
                 Title = title,
-                SuggestedFileName = MakePortalSafeSuggestedFileName(suggestedFileName, allowedExtensions),
+                SuggestedFileName = MakePortalSafeSuggestedFileName(FileNameLengthHelper.Suggest(suggestedFileName, extension), allowedExtensions),
                 FileTypeChoices = MakeSaveFilePickerFileTypes(extension, extension),
                 DefaultExtension = extension.TrimStart('.')
             };
@@ -627,6 +611,18 @@ namespace Nikse.SubtitleEdit.Logic.Media
             }
         }
 
+        internal static string SuggestExportName(string path, IReadOnlyList<string> allowedExtensions)
+        {
+            var name = Path.GetFileName(path);
+            var complete = EnsureExtension(name, allowedExtensions);
+            // A picker can supply the extension itself. Reserve it without changing
+            // what the user sees, including an alternate extension already present.
+            var extension = complete.Length > name.Length && complete.StartsWith(name, StringComparison.Ordinal)
+                ? complete[name.Length..]
+                : Path.GetExtension(name);
+            return FileNameLengthHelper.Suggest(name, extension);
+        }
+
         public Task<string> PickSaveFile(
             Visual sender,
             string extension,
@@ -648,7 +644,7 @@ namespace Nikse.SubtitleEdit.Logic.Media
             var options = new FilePickerSaveOptions
             {
                 Title = title,
-                SuggestedFileName = MakePortalSafeSuggestedFileName(suggestedFileName, allowedExtensions),
+                SuggestedFileName = MakePortalSafeSuggestedFileName(SuggestExportName(suggestedFileName, allowedExtensions), allowedExtensions),
                 FileTypeChoices = MakeSaveFilePickerFileTypes(fileTypes),
                 DefaultExtension = defaultExtension.TrimStart('.'),
             };
@@ -761,26 +757,7 @@ namespace Nikse.SubtitleEdit.Logic.Media
                 FileTypeFilter = MakeOpenVideoFilter(),
             };
 
-            if (!string.IsNullOrEmpty(lastOpenedFilePath))
-            {
-                var lastDir = Path.GetDirectoryName(lastOpenedFilePath);
-                if (!string.IsNullOrEmpty(lastDir))
-                {
-                    try
-                    {
-                        var folder = await topLevel.StorageProvider.TryGetFolderFromPathAsync(lastDir);
-                        if (folder != null)
-                        {
-                            options.SuggestedStartLocation = folder;
-                        }
-                    }
-                    catch
-                    {
-                    }
-                }
-            }
-
-            var files = await NativePickers.OpenFilePickerAsync(topLevel, options);
+            var files = await OpenFilePicker(topLevel, options, LastOpenFolders.Videos, Path.GetDirectoryName(lastOpenedFilePath));
 
             if (files.Count >= 1)
             {
@@ -794,12 +771,14 @@ namespace Nikse.SubtitleEdit.Logic.Media
         {
             var topLevel = TopLevel.GetTopLevel(sender)!;
 
-            var files = await NativePickers.OpenFilePickerAsync(topLevel, new FilePickerOpenOptions
+            var options = new FilePickerOpenOptions
             {
                 Title = title,
                 AllowMultiple = true,
                 FileTypeFilter = MakeOpenVideoFilter(),
-            });
+            };
+
+            var files = await OpenFilePicker(topLevel, options, LastOpenFolders.Videos, null);
 
             return files.Select(p => p.Path.LocalPath).ToArray();
         }
@@ -846,12 +825,14 @@ namespace Nikse.SubtitleEdit.Logic.Media
         {
             var topLevel = TopLevel.GetTopLevel(sender)!;
 
-            var files = await NativePickers.OpenFilePickerAsync(topLevel, new FilePickerOpenOptions
+            var options = new FilePickerOpenOptions
             {
                 Title = title,
                 AllowMultiple = false,
                 FileTypeFilter = MakeOpenImageFilter(),
-            });
+            };
+
+            var files = await OpenFilePicker(topLevel, options, LastOpenFolders.Images, null);
 
             if (files.Count >= 1)
             {

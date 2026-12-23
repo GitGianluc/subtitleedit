@@ -3,6 +3,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Nikse.SubtitleEdit.Features.Shared;
 using Nikse.SubtitleEdit.Logic;
 using Nikse.SubtitleEdit.Logic.Config;
 using Nikse.SubtitleEdit.Logic.Media;
@@ -171,7 +172,8 @@ public partial class SettingsImportExportViewModel : ObservableObject
             $"{Se.Language.General.Settings} (JSON)",
             ".json",
             $"{Se.Language.General.Settings} (Subtitle Edit 4)",
-            ".xml");
+            ".xml",
+            folderKey: "settings");
 
         if (string.IsNullOrEmpty(fileName) || !File.Exists(fileName))
         {
@@ -313,7 +315,10 @@ public partial class SettingsImportExportViewModel : ObservableObject
     {
         if (_isExport)
         {
-            await ExportSettings();
+            if (!await ExportSettings())
+            {
+                return; // could not write the file - stay open so another one can be picked
+            }
         }
         else
         {
@@ -344,11 +349,14 @@ public partial class SettingsImportExportViewModel : ObservableObject
         }
     }
 
-    private async Task ExportSettings()
+    /// <summary>
+    /// False only when the file could not be written.
+    /// </summary>
+    private async Task<bool> ExportSettings()
     {
         if (Window == null)
         {
-            return;
+            return true;
         }
 
         var fileName = await _fileHelper.PickSaveFile(
@@ -359,7 +367,7 @@ public partial class SettingsImportExportViewModel : ObservableObject
 
         if (string.IsNullOrEmpty(fileName))
         {
-            return;
+            return true;
         }
 
         var exportData = new Se();
@@ -414,6 +422,7 @@ public partial class SettingsImportExportViewModel : ObservableObject
             if (fileExport != null)
             {
                 fileExport.RecentFiles.Clear();
+                fileExport.LastOpenFolders.Clear();
                 exportData.File = fileExport;
             }
         }
@@ -438,7 +447,7 @@ public partial class SettingsImportExportViewModel : ObservableObject
 
         var json = JsonSerializer.Serialize(exportData, new JsonSerializerOptions { WriteIndented = true });
         var jsonWithSource = InjectExportMarkers(json, GetCurrentOsName(), exportShortcuts, ExportImportAll);
-        await File.WriteAllTextAsync(fileName, jsonWithSource);
+        return await ExportFileWriter.TryWriteAsync(Window, fileName, () => File.WriteAllTextAsync(fileName, jsonWithSource));
     }
 
     private void ImportSettings()
@@ -618,8 +627,10 @@ public partial class SettingsImportExportViewModel : ObservableObject
         if (from.File != null)
         {
             var existingRecentFiles = to.File.RecentFiles;
+            var existingFolders = to.File.LastOpenFolders;
             to.File = from.File;
             to.File.RecentFiles = existingRecentFiles;
+            to.File.LastOpenFolders = existingFolders;
         }
     }
 

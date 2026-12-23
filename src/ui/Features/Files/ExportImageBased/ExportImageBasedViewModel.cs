@@ -11,6 +11,8 @@ using CommunityToolkit.Mvvm.Input;
 using Nikse.SubtitleEdit.Core.Common;
 using Nikse.SubtitleEdit.Core.SubtitleFormats;
 using Nikse.SubtitleEdit.Features.Main;
+using Nikse.SubtitleEdit.Features.Files.FormatProperties.DCinemaSmpteProperties;
+using Nikse.SubtitleEdit.Core.ContainerFormats.MaterialExchangeFormat;
 using Nikse.SubtitleEdit.Features.Shared;
 using Nikse.SubtitleEdit.Features.Shared.PromptFileSaved;
 using Nikse.SubtitleEdit.Features.Video.BurnIn;
@@ -63,6 +65,7 @@ public partial class ExportImageBasedViewModel : ObservableObject, IClosingClean
     [ObservableProperty] private string _progressText;
     [ObservableProperty] private double _progressValue;
     [ObservableProperty] private bool _isGenerating;
+    [ObservableProperty] private bool _showSmpteProperties;
     [ObservableProperty] private bool _isExportButtonVisible;
     [ObservableProperty] private ObservableCollection<ExportAlignmentDisplay> _alignments;
     [ObservableProperty] ExportAlignmentDisplay _selectedAlignment;
@@ -154,6 +157,7 @@ public partial class ExportImageBasedViewModel : ObservableObject, IClosingClean
     private readonly Lock _generateLock;
     private bool _isCtrlDown;
     private IExportHandler? _exportImageHandler;
+    private string? _dialogLanguage;
     private string? _subtitleFileName;
     private CancellationTokenSource _cancellationTokenSource;
     private readonly System.Timers.Timer _timerUpdatePreview;
@@ -421,10 +425,32 @@ public partial class ExportImageBasedViewModel : ObservableObject, IClosingClean
     }
 
     [RelayCommand]
+    private async Task EditSmpteProperties()
+    {
+        if (_exportImageHandler is ExportHandlerDCinemaSmpte2014Png png)
+        {
+            var result = await _windowService.ShowDialogAsync<DCinemaSmptePropertiesWindow, DCinemaSmptePropertiesViewModel>(
+                Window!, vm => vm.InitializePngExport(png.Properties, png is ExportHandlerDCinemaSmpte2014Mxf, SelectedFrameRate));
+            if (result.OkPressed && result.PngProperties != null)
+            {
+                png.Properties = result.PngProperties;
+            }
+        }
+    }
+
+    [RelayCommand]
     private async Task Export()
     {
         if (_exportImageHandler == null)
         {
+            return;
+        }
+
+        if (_exportImageHandler is ExportHandlerDCinemaSmpte2014Png png &&
+            !TimedTextMxfWriter.TryParseTimeCode(png.Properties.StartTime, (int)Math.Round(SelectedFrameRate, MidpointRounding.AwayFromZero), out _))
+        {
+            await MessageBox.Show(Window!, Se.Language.General.Error, Se.Language.File.PropertiesDCinema.InvalidStartTime, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            await EditSmpteProperties();
             return;
         }
 
@@ -629,6 +655,9 @@ public partial class ExportImageBasedViewModel : ObservableObject, IClosingClean
         {
             Alignment = ExportTextTags.GetAlignment(subtitle.Text, SelectedAlignment.Alignment),
             ContentAlignment = SelectedContentAlignment.ContentAlignment,
+            TwoLetterLanguageCode = SelectedContentAlignment.ContentAlignment == ExportContentAlignment.LeftDialogOnly
+                ? (_dialogLanguage ??= Subtitles.AutoDetectGoogleLanguageOrNull() ?? string.Empty)
+                : string.Empty,
             PaddingLeftRight = SelectedPaddingLeftRight,
             PaddingTopBottom = SelectedPaddingTopBottom,
             Index = i,
@@ -795,6 +824,22 @@ public partial class ExportImageBasedViewModel : ObservableObject, IClosingClean
         _removeAssaCommentBlocks = removeAssaCommentBlocks;
         IsExportButtonVisible = !hideExportButton;
         _exportImageHandler = exportHandler;
+        ShowSmpteProperties = !hideExportButton && exportHandler is ExportHandlerDCinemaSmpte2014Png;
+        if (ShowSmpteProperties && exportHandler is ExportHandlerDCinemaSmpte2014Png png)
+        {
+            var ss = Configuration.Settings.SubtitleSettings;
+            png.Properties = new DCinemaPngProperties
+            {
+                MovieTitle = string.IsNullOrWhiteSpace(ss.CurrentDCinemaMovieTitle) ? Path.GetFileNameWithoutExtension(subtitleFileName) ?? "Movie Title" : ss.CurrentDCinemaMovieTitle,
+                Annotation = ss.CurrentDCinemaAnnotation,
+                Language = string.IsNullOrWhiteSpace(ss.CurrentDCinemaLanguage) ? "en" : ss.CurrentDCinemaLanguage,
+                ReelNumber = int.TryParse(ss.CurrentDCinemaReelNumber, out var reel) && reel > 0 ? reel : 1,
+                StartTime = string.IsNullOrWhiteSpace(ss.CurrentDCinemaStartTime) ? "00:00:00:00" : ss.CurrentDCinemaStartTime,
+                FadeUpFrames = ss.DCinemaFadeUpTime,
+                FadeDownFrames = ss.DCinemaFadeDownTime,
+            };
+        }
+        _dialogLanguage = null;
         _subtitleFileName = subtitleFileName;
         (_scriptWidth, _scriptHeight) = ExportTextTags.GetScriptResolution(subtitleHeader);
 
@@ -1119,7 +1164,7 @@ public partial class ExportImageBasedViewModel : ObservableObject, IClosingClean
             try
             {
                 var videoFileName =
-                    await _fileHelper.PickOpenVideoFile(Window!, Se.Language.General.OpenVideoFileTitle);
+                    await _fileHelper.PickOpenVideoFile(Window!, Se.Language.General.OpenVideoFileTitle, lastOpenedFilePath: _subtitleFileName);
                 if (string.IsNullOrWhiteSpace(videoFileName))
                 {
                     if (e.RemovedItems.Count > 0 && e.RemovedItems[0] is ResolutionItem item)

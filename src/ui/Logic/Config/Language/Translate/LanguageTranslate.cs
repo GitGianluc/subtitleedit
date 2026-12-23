@@ -2,7 +2,13 @@
 
 public class LanguageTranslate
 {
+    public string SaveProfile { get; set; } = "Save profile";
+    public string SaveProfileAs { get; set; } = "Save profile as...";
+    public string RenameProfile { get; set; } = "Rename profile...";
     public string TranslateViaCopyPaste { get; set; }
+    public string Provider { get; set; }
+    public string OpenWebsite { get; set; }
+    public string ProviderCharacterLimit { get; set; }
     public string MaxBlockSize { get; set; }
     public string LineSeparator { get; set; }
     public string BlockCopyInfo { get; set; }
@@ -10,6 +16,9 @@ public class LanguageTranslate
     public string ReCopyTextToClipboard { get; set; }
     public string BlockXOfY { get; set; }
     public string TextInClipboardIsSameAsSourceText { get; set; }
+    public string BlockCountMismatch { get; set; }
+    public string RetryWithBlockSize { get; set; }
+    public string AlignAnyway { get; set; }
     public string TextInClipboardIsSameAsPreviousBlock { get; set; }
     public string LineMerge { get; set; }
     public string DelayInSecondsBetweenRequests { get; set; }
@@ -31,6 +40,10 @@ public class LanguageTranslate
     public string ReadyToTranslate { get; set; }
     public string Translating { get; set; }
     public string TranslationComplete { get; set; }
+    public string UnchangedTranslationsX { get; set; }
+    public string UnchangedLinesHint { get; set; }
+    public string SelectAllUnchangedLines { get; set; }
+    public string RetryUnchangedLines { get; set; }
     public string TranslateInPlaceNoOriginal { get; set; }
     public string TranslationCancelled { get; set; }
     public string SwapLanguages { get; set; }
@@ -102,6 +115,9 @@ public class LanguageTranslate
     public LanguageTranslate()
     {
         TranslateViaCopyPaste = "Auto-translate via copy/paste";
+        Provider = "Provider";
+        OpenWebsite = "Open website";
+        ProviderCharacterLimit = "{0:N0} characters";
         MaxBlockSize = "Max block size";
         LineSeparator = "Line separator";
         BlockCopyInfo = "Go to translator/AI and paste text (already in clipboard), copy result back to clipboard and click the button below.";
@@ -109,6 +125,9 @@ public class LanguageTranslate
         ReCopyTextToClipboard = "Re-copy text to clipboard (for translator/AI)";
         BlockXOfY = "Block {0} of {1}";
         TextInClipboardIsSameAsSourceText = "The text in clipboard is the same as the source text, please try again.";
+        BlockCountMismatch = "Received {0} translated segments for {1} subtitles. The translation may be incomplete or the separators may have changed. Aligning the text could put dialogue on the wrong subtitles.";
+        RetryWithBlockSize = "Retry with {0} characters";
+        AlignAnyway = "Align anyway";
         TextInClipboardIsSameAsPreviousBlock = "The text in clipboard is the translation of the previous block - copy the translation of this block, then try again.";
         LineMerge = "Line merge";
         DelayInSecondsBetweenRequests = "Delay in seconds between requests";
@@ -130,6 +149,10 @@ public class LanguageTranslate
         ReadyToTranslate = "Ready to translate";
         Translating = "Translating...";
         TranslationComplete = "Translation complete";
+        UnchangedTranslationsX = "Unchanged lines: {0}";
+        UnchangedLinesHint = "Click to go to the next unchanged line. Right-click to select or retry all unchanged lines.";
+        SelectAllUnchangedLines = "Select all unchanged lines";
+        RetryUnchangedLines = "Retry all unchanged lines";
         TranslateInPlaceNoOriginal = "Translate in place (do not create original)";
         TranslationCancelled = "Translation cancelled";
         SwapLanguages = "Swap source and target languages";

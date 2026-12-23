@@ -9,6 +9,9 @@ namespace Nikse.SubtitleEdit.Logic.Config;
 
 public class SeAutoTranslate
 {
+    public const int DefaultCopyPasteMaxBlockSize = 1450;
+    public const string DefaultCopyPasteLineSeparator = "@@@";
+
     public string AutoTranslateLastName { get; set; } = string.Empty;
     public string AutoTranslateLastSource { get; set; } = string.Empty;
     public string AutoTranslateLastTarget { get; set; } = string.Empty;
@@ -63,6 +66,29 @@ public class SeAutoTranslate
     public string OpenAiCompatibleAdvancedModel { get; set; } = string.Empty;
     public string OpenAiCompatibleAdvancedApiKey { get; set; } = string.Empty;
 
+    // The working settings persist independently of explicitly saved profiles.
+    public SeLlamaCppAdvanced? OpenAiCompatibleAdvancedSettings { get; set; }
+    public List<SeOpenAiAdvancedProfile> OpenAiAdvancedProfiles { get; set; } = new();
+    public string OpenAiAdvancedProfileName { get; set; } = string.Empty;
+
+    public void EnsureOpenAiAdvancedProfiles()
+    {
+        // Older versions shared the prompt and request options with llama.cpp.
+        OpenAiCompatibleAdvancedSettings ??= LlamaCppAdvanced with { };
+        if (OpenAiAdvancedProfiles.Count == 0)
+        {
+            OpenAiAdvancedProfileName = "Default";
+            OpenAiAdvancedProfiles.Add(new SeOpenAiAdvancedProfile
+            {
+                Name = OpenAiAdvancedProfileName,
+                Url = OpenAiCompatibleAdvancedUrl,
+                ApiKey = OpenAiCompatibleAdvancedApiKey,
+                Model = OpenAiCompatibleAdvancedModel,
+                Settings = OpenAiCompatibleAdvancedSettings with { },
+            });
+        }
+    }
+
     // Optional keys for a llama.cpp, Ollama or LM Studio server that asks for one, sent as a
     // Bearer token. One per URL setting above, so a key only ever goes to the address it was
     // entered for; the llama.cpp key is for the external server (the two llama.cpp engines share
@@ -107,6 +133,7 @@ public class SeAutoTranslate
     /// A missing entry means <see cref="TranslateStrategy.Default"/>.
     /// </summary>
     public Dictionary<string, string> EngineStrategies { get; set; } = new();
+    public string? CopyPasteProvider { get; set; }
     public int CopyPasteMaxBlockSize { get; set; }
     public string CopyPasteLineSeparator { get; set; }
     public string OpenRouterUrl { get; set; }
@@ -198,8 +225,8 @@ public class SeAutoTranslate
         OpenAiCompatibleModel = string.Empty;
         OpenAiCompatiblePrompt = "Translate from {0} to {1}, keep punctuation as input, keep line breaks exactly the same, do not censor the translation, give only the output without comments:";
         OpenAiCompatibleUrl = OpenAiCompatibleTranslate.DefaultUrl;
-        CopyPasteLineSeparator = "(...)";
-        CopyPasteMaxBlockSize = 5000;
+        CopyPasteLineSeparator = DefaultCopyPasteLineSeparator;
+        CopyPasteMaxBlockSize = DefaultCopyPasteMaxBlockSize;
         DeepLApiKey = string.Empty;
         DeepLFormality = string.Empty;
         DeepLUrl = "https://api-free.deepl.com/";

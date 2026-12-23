@@ -85,6 +85,7 @@ public class AutoTranslateWindow : Window
         grid.Add(rows, 3, 0);
         grid.Add(BuildDictionaryReview(vm), 4, 0);
         grid.Add(progress, 5, 0);
+        grid.Add(BuildUnchangedBadge(vm), 5, 0);
         grid.Add(buttonBar, 6, 0);
 
         Content = grid;
@@ -386,9 +387,13 @@ public class AutoTranslateWindow : Window
         };
         settingsPanel.Children.Add(llamaCppButtons);
 
+        var profiles = OpenAiAdvancedProfileBar.Make(vm.AdvancedProfiles);
+        profiles.Width = 370;
+        profiles.Bind(IsEnabledProperty, new Binding(nameof(vm.IsTranslateEnabled)));
+        var profileRow = Group(nameof(vm.AdvancedProfilesVisible), Label(Se.Language.General.Profile), profiles);
         var strip = new Border
         {
-            Child = settingsPanel,
+            Child = new StackPanel { Spacing = 8, Children = { profileRow, settingsPanel } },
             Background = EditorChrome.PanelBrush,
             BorderBrush = EditorChrome.LineBrush,
             BorderThickness = new Thickness(0, 0, 0, 1),
@@ -463,7 +468,10 @@ public class AutoTranslateWindow : Window
         toggle.Bind(ToggleButton.IsCheckedProperty, new Binding(nameof(vm.UsePostProcessDictionary)) { Mode = BindingMode.TwoWay });
         toggle.Bind(IsEnabledProperty, new Binding(nameof(vm.IsTranslateEnabled)));
         AutomationProperties.SetName(toggle, language.PostProcessDictionary);
-        ToolTip.SetTip(toggle, language.PostProcessDictionaryHint);
+        if (Se.Settings.Appearance.ShowHints)
+        {
+            ToolTip.SetTip(toggle, language.PostProcessDictionaryHint);
+        }
 
         // Clicking the icon or label flips the switch, like a check box caption.
         var caption = new StackPanel
@@ -486,7 +494,10 @@ public class AutoTranslateWindow : Window
                 vm.UsePostProcessDictionary = !vm.UsePostProcessDictionary;
             }
         };
-        ToolTip.SetTip(caption, language.PostProcessDictionaryHint);
+        if (Se.Settings.Appearance.ShowHints)
+        {
+            ToolTip.SetTip(caption, language.PostProcessDictionaryHint);
+        }
 
         var fixedPill = MakePill("fa-solid fa-circle-check", nameof(vm.DictionaryFixedText), EditorChrome.SuccessTextBrush, nameof(vm.HasDictionaryMatches));
         var checkPill = MakePill("fa-solid fa-triangle-exclamation", nameof(vm.DictionaryToCheckText), EditorChrome.WarningTextBrush, nameof(vm.HasDictionaryToCheck));
@@ -940,6 +951,38 @@ public class AutoTranslateWindow : Window
     /// "Powered by" and the translate-in-place switch on the left; Translate, Cancel and OK on the
     /// right, the accent on the next step.
     /// </summary>
+    private static Button BuildUnchangedBadge(AutoTranslateViewModel vm)
+    {
+        var language = Se.Language.Translate;
+        var badge = new Button
+        {
+            Content = MakePill("fa-solid fa-triangle-exclamation", nameof(vm.UnchangedTranslationsText), EditorChrome.WarningTextBrush),
+            Command = vm.SelectNextUnchangedTranslationCommand,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Margin = new Thickness(14, 6, 14, 0),
+            Padding = new Thickness(0),
+            BorderThickness = new Thickness(0),
+            Background = Brushes.Transparent,
+            CornerRadius = new CornerRadius(11),
+            ContextMenu = new ContextMenu
+            {
+                Items =
+                {
+                    new MenuItem { Header = language.SelectAllUnchangedLines, Command = vm.SelectAllUnchangedTranslationsCommand },
+                    new MenuItem { Header = language.RetryUnchangedLines, Command = vm.RetryUnchangedTranslationsCommand },
+                },
+            },
+            [!IsVisibleProperty] = new Binding(nameof(vm.ShowUnchangedTranslations)),
+        };
+        if (Se.Settings.Appearance.ShowHints)
+        {
+            ToolTip.SetTip(badge, language.UnchangedLinesHint);
+        }
+
+        AutomationProperties.SetName(badge, language.UnchangedLinesHint);
+        return badge;
+    }
+
     private Border BuildButtonBar(AutoTranslateViewModel vm)
     {
         var poweredByLabel = EditorChrome.MakeDimLabel(Se.Language.General.PoweredBy, new Thickness(0));

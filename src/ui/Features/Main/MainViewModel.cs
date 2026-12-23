@@ -147,6 +147,7 @@ using Nikse.SubtitleEdit.Features.Tools.BridgeGaps;
 using Nikse.SubtitleEdit.Features.Tools.ChangeCasing;
 using Nikse.SubtitleEdit.Features.Tools.ChangeFormatting;
 using Nikse.SubtitleEdit.Features.Tools.ConvertActors;
+using Nikse.SubtitleEdit.Features.Tools.MarkupRepair;
 using Nikse.SubtitleEdit.Features.Tools.RemoveUnicodeCharacters;
 using Nikse.SubtitleEdit.Features.Tools.AiReview;
 using Nikse.SubtitleEdit.Features.Tools.FixCommonErrors;
@@ -962,7 +963,10 @@ public partial class MainViewModel :
     private bool _frameStepPlayBlipping; // a blip is running: hold the cursor and watch for its end
     private const double FrameStepPlaySeekWaitMs = 250; // players that can't report seek completion: assume the seek landed after this
     private const double FrameStepPlayMaxMs = 700; // safety cap: end the blip even if mpv's clock never reaches the stop point
-    private CancellationTokenSource _videoOpenTokenSource;
+    private CancellationTokenSource _videoOpenTokenSource = new();
+    private CancellationTokenSource _trackJobsTokenSource = new();
+    private readonly Lock _videoJobStartLock = new();
+    private int _videoOpenSequence;
     private CancellationTokenSource? _speakFromLineCts;
     private readonly HashSet<string> _waveformsBeingGenerated = new(StringComparer.OrdinalIgnoreCase);
     private readonly Lock _waveformsBeingGeneratedLock = new();
@@ -1129,8 +1133,7 @@ public partial class MainViewModel :
         _undoRedoManager = undoRedoManager;
         _bluRayHelper = bluRayHelper;
         _ocrImageSourceHolder = ocrImageSourceHolder;
-        _ocrImageSourceHolder.Changed += (_, _) =>
-            Dispatcher.UIThread.Post(() => HasOcrImageSource = _ocrImageSourceHolder.Source is { Count: > 0 });
+        _ocrImageSourceHolder.Changed += OnOcrImageSourceChanged;
         _mpvReloader = mpvReloader;
         _vlcReloader = vlcReloader;
         _findService = findService;
@@ -1145,7 +1148,7 @@ public partial class MainViewModel :
         _updateCheckService = updateCheckService;
 
         // Let dialogs show the current subtitle file name in their title bar - see UiUtil.MakeWindowTitle.
-        UiUtil.CurrentSubtitleFileNameProvider = () => _subtitleFileName;
+        UiUtil.CurrentSubtitleFileNameProvider = GetSubtitleFileNameForTitles;
 
         _loading = true;
         EditText = string.Empty;
@@ -1283,7 +1286,6 @@ public partial class MainViewModel :
         EditTextOriginal = string.Empty;
         PanelSingleLineLengthsOriginal = new StackPanel();
         IsWaveformToolbarVisible = Se.Settings.Waveform.ShowToolbar;
-        _videoOpenTokenSource = new CancellationTokenSource();
         Speeds = new ObservableCollection<string>(new[]
         {
             "0.2x",
@@ -1341,11 +1343,6 @@ public partial class MainViewModel :
                     Se.LogError(e);
                 }
             });
-        }
-
-        if (!File.Exists(Se.GetSettingsFilePath()))
-        {
-            FirstLoad();
         }
 
         _startupFfmpeg = InitializeFfmpegAsync();
@@ -1455,35 +1452,6 @@ public partial class MainViewModel :
                 // Offline or GitHub unreachable - stay silent and try again next start.
             }
         });
-    }
-
-    private void FirstLoad()
-    {
-        try
-        {
-            var setupLanguageFile = Path.Combine(Se.DataFolder, "SetupLanguage.txt");
-            if (File.Exists(setupLanguageFile))
-            {
-                var languageCode = File.ReadAllText(setupLanguageFile).Trim();
-                var language = Iso639Dash2LanguageCode.List
-                    .FirstOrDefault(p => languageCode.StartsWith(p.ThreeLetterCode, StringComparison.OrdinalIgnoreCase) ||
-                                         languageCode.StartsWith(p.TwoLetterCode, StringComparison.OrdinalIgnoreCase));
-                if (language != null)
-                {
-                    var translationFiles = Directory.GetFiles(Se.TranslationFolder, language.EnglishName + ".json");
-                    if (translationFiles?.Length > 0)
-                    {
-                        Dispatcher.UIThread.Post(async void () => { await LoadLanguage(translationFiles[0]); });
-                    }
-                }
-            }
-
-            File.Delete(setupLanguageFile);
-        }
-        catch
-        {
-            // ignore
-        }
     }
 
     private void SetSubtitleFormat(SubtitleFormat format)
@@ -1979,22 +1947,27 @@ public partial class MainViewModel :
         PlayVideo(vp);
     }
 
+    private enum ParagraphPlayback { Continue, Stop, Loop }
+
+    [RelayCommand]
+    private void PlayNextFromSelection()
+    {
+        PlayNextParagraph(ParagraphPlayback.Continue);
+    }
+
     [RelayCommand]
     private void PlayNextAndStop()
     {
-        PlayNextParagraph(false);
+        PlayNextParagraph(ParagraphPlayback.Stop);
     }
 
     [RelayCommand]
     private void PlayNextAndLoop()
     {
-        PlayNextParagraph(true);
+        PlayNextParagraph(ParagraphPlayback.Loop);
     }
 
-    // Plays the paragraph after the current selection (or after the video position when nothing is
-    // selected), selects it, and either stops at its end (loop=false) or repeats it (loop=true) via
-    // the _playSelectionItem handled in the player position-changed loop.
-    private void PlayNextParagraph(bool loop)
+    private void PlayNextParagraph(ParagraphPlayback mode)
     {
         var vp = GetVideoPlayerControl();
         if (vp == null)
@@ -2016,23 +1989,7 @@ public partial class MainViewModel :
             next = Subtitles.FirstOrDefault(s => s.StartTime.TotalSeconds >= vp.Position);
         }
 
-        if (next == null)
-        {
-            return;
-        }
-
-        vp.VideoPlayer.Pause();
-        // Select synchronously rather than via SelectAndScrollToSubtitle (which posts the selection
-        // to the dispatcher): the grid's SelectionChanged handler calls ResetPlaySelection, so a
-        // deferred selection would null _playSelectionItem *after* we set it and break stop/loop.
-        // Change selection first, then assign _playSelectionItem.
-        SubtitleGrid.SelectedItem = next;
-        SubtitleGrid.ScrollIntoView(next);
-        CenterOrEnsureRowVisibleInSubtitleGrid(next);
-        SeekVideoPlayer(vp, next.StartTime.TotalSeconds);
-        PinPlayheadTo(next.StartTime.TotalSeconds);
-        _playSelectionItem = new PlaySelectionItem(new List<SubtitleLineViewModel> { next }, next.EndTime, loop);
-        PlayVideo(vp);
+        PlayAdjacentParagraph(vp, next, mode);
     }
 
     [RelayCommand]
@@ -2105,21 +2062,24 @@ public partial class MainViewModel :
     private const double PlayPreviousRestartThresholdSeconds = 1.0;
 
     [RelayCommand]
+    private void PlayPreviousFromSelection()
+    {
+        PlayPreviousParagraph(ParagraphPlayback.Continue);
+    }
+
+    [RelayCommand]
     private void PlayPreviousAndStop()
     {
-        PlayPreviousParagraph(false);
+        PlayPreviousParagraph(ParagraphPlayback.Stop);
     }
 
     [RelayCommand]
     private void PlayPreviousAndLoop()
     {
-        PlayPreviousParagraph(true);
+        PlayPreviousParagraph(ParagraphPlayback.Loop);
     }
 
-    // Plays the paragraph before the current selection (or before the video position when nothing is
-    // selected), selects it, and either stops at its end (loop=false) or repeats it (loop=true) via
-    // the _playSelectionItem handled in the player position-changed loop.
-    private void PlayPreviousParagraph(bool loop)
+    private void PlayPreviousParagraph(ParagraphPlayback mode)
     {
         var vp = GetVideoPlayerControl();
         if (vp == null)
@@ -2141,22 +2101,32 @@ public partial class MainViewModel :
             previous = Subtitles.LastOrDefault(s => s.StartTime.TotalSeconds < vp.Position);
         }
 
-        if (previous == null)
+        PlayAdjacentParagraph(vp, previous, mode);
+    }
+
+    private void PlayAdjacentParagraph(VideoPlayerControl vp, SubtitleLineViewModel? target, ParagraphPlayback mode)
+    {
+        if (target == null)
         {
             return;
         }
 
         vp.VideoPlayer.Pause();
-        // Select synchronously rather than via SelectAndScrollToSubtitle (which posts the selection
-        // to the dispatcher): the grid's SelectionChanged handler calls ResetPlaySelection, so a
-        // deferred selection would null _playSelectionItem *after* we set it and break stop/loop.
-        // Mirror PlayNextParagraph — change selection first, then assign _playSelectionItem.
-        SubtitleGrid.SelectedItem = previous;
-        SubtitleGrid.ScrollIntoView(previous);
-        CenterOrEnsureRowVisibleInSubtitleGrid(previous);
-        SeekVideoPlayer(vp, previous.StartTime.TotalSeconds);
-        PinPlayheadTo(previous.StartTime.TotalSeconds);
-        _playSelectionItem = new PlaySelectionItem(new List<SubtitleLineViewModel> { previous }, previous.EndTime, loop);
+        // SelectionChanged resets playback bounds, so select synchronously before setting them.
+        SubtitleGrid.SelectedItem = target;
+        SubtitleGrid.ScrollIntoView(target);
+        CenterOrEnsureRowVisibleInSubtitleGrid(target);
+        SeekVideoPlayer(vp, target.StartTime.TotalSeconds);
+        PinPlayheadTo(target.StartTime.TotalSeconds);
+        if (mode == ParagraphPlayback.Continue)
+        {
+            ResetPlaySelection();
+        }
+        else
+        {
+            _playSelectionItem = new PlaySelectionItem(new List<SubtitleLineViewModel> { target }, target.EndTime, mode == ParagraphPlayback.Loop);
+        }
+
         PlayVideo(vp);
     }
 
@@ -2175,7 +2145,7 @@ public partial class MainViewModel :
         }
         else
         {
-            PlayNextParagraph(false);
+            PlayNextAndStop();
         }
 
         FocusEditTextBoxAndSelectAll();
@@ -2194,7 +2164,7 @@ public partial class MainViewModel :
         }
         else
         {
-            PlayPreviousParagraph(false);
+            PlayPreviousAndStop();
         }
 
         FocusEditTextBoxAndSelectAll();
@@ -3505,7 +3475,11 @@ public partial class MainViewModel :
 
         var currentDirectory = Directory.GetCurrentDirectory();
         var fileName = Path.Combine(currentDirectory, "English.json");
-        await File.WriteAllTextAsync(fileName, json, Encoding.UTF8);
+        if (!await ExportFileWriter.TryWriteAsync(Window, fileName, () => File.WriteAllTextAsync(fileName, json, Encoding.UTF8)))
+        {
+            _shortcutManager.ClearKeys();
+            return;
+        }
         ShowStatus(string.Format(Se.Language.Main.LanguageFileSavedToX, fileName));
         await _folderHelper.OpenFolderWithFileSelected(Window, fileName);
 
@@ -3568,7 +3542,7 @@ public partial class MainViewModel :
         }
 
         AddToRecentFiles(true);
-        ResetSubtitle();
+        ResetSubtitle(keepVideo: true);
         ClearOcrImageSource();
         AddToRecentFiles(false);
     }
@@ -3582,9 +3556,8 @@ public partial class MainViewModel :
         _ocrImageSourceHolder.Clear();
     }
 
-    private void ResetSubtitle(SubtitleFormat? format = null)
+    private void ResetSubtitle(SubtitleFormat? format = null, bool keepVideo = false)
     {
-        _videoOpenTokenSource?.Cancel();
         ResetPlaySelection();
         ClearSecondarySubtitle();
         IsSmpteTimingEnabled = false;
@@ -3626,6 +3599,10 @@ public partial class MainViewModel :
         if (SelectedSubtitleFormat is AdvancedSubStationAlpha or SubStationAlpha)
         {
             AssaStyleStorageHelper.ApplyDefaultStorageStyle(_subtitle, SelectedSubtitleFormat);
+            if (keepVideo && SelectedSubtitleFormat is AdvancedSubStationAlpha)
+            {
+                SetAssaResolution(true);
+            }
         }
 
         _changeSubtitleHash = GetFastHash();
@@ -5481,6 +5458,7 @@ public partial class MainViewModel :
     {
         Se.Settings.File.DCinemaSmpte.CurrentDCinemaSubtitleId = Configuration.Settings.SubtitleSettings.CurrentDCinemaSubtitleId;
         Se.Settings.File.DCinemaSmpte.CurrentDCinemaMovieTitle = Configuration.Settings.SubtitleSettings.CurrentDCinemaMovieTitle;
+        Se.Settings.File.DCinemaSmpte.CurrentDCinemaAnnotation = Configuration.Settings.SubtitleSettings.CurrentDCinemaAnnotation;
         Se.Settings.File.DCinemaSmpte.CurrentDCinemaReelNumber = Configuration.Settings.SubtitleSettings.CurrentDCinemaReelNumber;
         Se.Settings.File.DCinemaSmpte.CurrentDCinemaIssueDate = Configuration.Settings.SubtitleSettings.CurrentDCinemaIssueDate;
         Se.Settings.File.DCinemaSmpte.CurrentDCinemaLanguage = Configuration.Settings.SubtitleSettings.CurrentDCinemaLanguage;
@@ -5499,6 +5477,7 @@ public partial class MainViewModel :
     {
         Configuration.Settings.SubtitleSettings.CurrentDCinemaSubtitleId = Se.Settings.File.DCinemaSmpte.CurrentDCinemaSubtitleId;
         Configuration.Settings.SubtitleSettings.CurrentDCinemaMovieTitle = Se.Settings.File.DCinemaSmpte.CurrentDCinemaMovieTitle;
+        Configuration.Settings.SubtitleSettings.CurrentDCinemaAnnotation = Se.Settings.File.DCinemaSmpte.CurrentDCinemaAnnotation;
         Configuration.Settings.SubtitleSettings.CurrentDCinemaReelNumber = Se.Settings.File.DCinemaSmpte.CurrentDCinemaReelNumber;
         Configuration.Settings.SubtitleSettings.CurrentDCinemaIssueDate = Se.Settings.File.DCinemaSmpte.CurrentDCinemaIssueDate;
         Configuration.Settings.SubtitleSettings.CurrentDCinemaLanguage = Se.Settings.File.DCinemaSmpte.CurrentDCinemaLanguage;
@@ -6260,7 +6239,11 @@ public partial class MainViewModel :
 
         if (!string.IsNullOrEmpty(fileName))
         {
-            await File.WriteAllBytesAsync(fileName, ms.ToArray());
+            if (!await ExportFileWriter.TryWriteAsync(Window, fileName, () => File.WriteAllBytesAsync(fileName, ms.ToArray())))
+            {
+                return;
+            }
+
             ShowStatus(string.Format(Se.Language.Main.FileExportedInFormatXToY, format.Name, fileName));
             await ShowExportFileSavedPrompt(fileName);
         }
@@ -6292,7 +6275,11 @@ public partial class MainViewModel :
 
         if (!string.IsNullOrEmpty(fileName))
         {
-            await File.WriteAllBytesAsync(fileName, ms.ToArray());
+            if (!await ExportFileWriter.TryWriteAsync(Window, fileName, () => File.WriteAllBytesAsync(fileName, ms.ToArray())))
+            {
+                return;
+            }
+
             ShowStatus(string.Format(Se.Language.Main.FileExportedInFormatXToY, format.Name, fileName));
             await ShowExportFileSavedPrompt(fileName);
         }
@@ -6324,7 +6311,11 @@ public partial class MainViewModel :
 
         if (!string.IsNullOrEmpty(fileName))
         {
-            await File.WriteAllBytesAsync(fileName, ms.ToArray());
+            if (!await ExportFileWriter.TryWriteAsync(Window, fileName, () => File.WriteAllBytesAsync(fileName, ms.ToArray())))
+            {
+                return;
+            }
+
             ShowStatus(string.Format(Se.Language.Main.FileExportedInFormatXToY, format.Name, fileName));
             await ShowExportFileSavedPrompt(fileName);
         }
@@ -6371,11 +6362,15 @@ public partial class MainViewModel :
             return;
         }
 
-        using (var ms = new MemoryStream())
+        var saved = await ExportFileWriter.TryWriteAsync(Window, fileName, async () =>
         {
+            using var ms = new MemoryStream();
             cavena.Save(fileName, ms, GetExportSubtitle(), false);
-            ms.Position = 0;
             await File.WriteAllBytesAsync(fileName, ms.ToArray());
+        });
+        if (!saved)
+        {
+            return;
         }
 
         ShowStatus(string.Format(Se.Language.Main.FileExportedInFormatXToY, cavena.Name, fileName));
@@ -6424,7 +6419,10 @@ public partial class MainViewModel :
             HearingImpaired = result.HearingImpaired,
             FrameRate = Configuration.Settings.General.CurrentFrameRate,
         };
-        await File.WriteAllBytesAsync(fileName, GetDvbTeletextExportBytes(writer));
+        if (!await ExportFileWriter.TryWriteAsync(Window, fileName, () => File.WriteAllBytesAsync(fileName, GetDvbTeletextExportBytes(writer))))
+        {
+            return;
+        }
 
         ShowStatus(string.Format(Se.Language.Main.FileExportedInFormatXToY, Se.Language.File.Export.TitleExportDvbTeletext, fileName));
         await ShowExportFileSavedPrompt(fileName);
@@ -6468,10 +6466,16 @@ public partial class MainViewModel :
             return;
         }
 
-        using var ms = new MemoryStream();
-        pac.Save(fileName, ms, GetExportSubtitle(), false);
-        ms.Position = 0;
-        await File.WriteAllBytesAsync(fileName, ms.ToArray());
+        var saved = await ExportFileWriter.TryWriteAsync(Window, fileName, async () =>
+        {
+            using var ms = new MemoryStream();
+            pac.Save(fileName, ms, GetExportSubtitle(), false);
+            await File.WriteAllBytesAsync(fileName, ms.ToArray());
+        });
+        if (!saved)
+        {
+            return;
+        }
 
         ShowStatus(string.Format(Se.Language.Main.FileExportedInFormatXToY, pac.Name, fileName));
         await ShowExportFileSavedPrompt(fileName);
@@ -6503,7 +6507,12 @@ public partial class MainViewModel :
 
         if (!string.IsNullOrEmpty(fileName))
         {
-            await File.WriteAllBytesAsync(fileName, ms.ToArray());
+            if (!await ExportFileWriter.TryWriteAsync(Window, fileName, () => File.WriteAllBytesAsync(fileName, ms.ToArray())))
+            {
+                _shortcutManager.ClearKeys();
+                return;
+            }
+
             ShowStatus(string.Format(Se.Language.Main.FileExportedInFormatXToY, format.Name, fileName));
             await ShowExportFileSavedPrompt(fileName);
         }
@@ -7146,13 +7155,7 @@ public partial class MainViewModel :
         // SE4 parity: inserting mid-video may collide with existing lines - warn instead of
         // silently interleaving overlapping lines.
         var firstStartTime = subtitle.Paragraphs[0].StartTime.TotalMilliseconds;
-        var hasOverlap = subtitle.Paragraphs.Select(p => new
-        {
-            Start = p.StartTime.TotalMilliseconds - firstStartTime + videoPosition * 1000.0,
-            End = p.EndTime.TotalMilliseconds - firstStartTime + videoPosition * 1000.0,
-        }).Any(n => Subtitles.Any(p =>
-            n.Start < p.EndTime.TotalMilliseconds && n.End > p.StartTime.TotalMilliseconds));
-        if (hasOverlap)
+        if (HasInsertionOverlap(Subtitles, subtitle.Paragraphs, firstStartTime, videoPosition * 1000.0))
         {
             var answer = await MessageBox.Show(Window, Se.Language.General.Warning,
                 Se.Language.Main.PromptInsertSubtitleOverlap, MessageBoxButtons.YesNo, MessageBoxIcon.Question);
@@ -7173,6 +7176,65 @@ public partial class MainViewModel :
 
         Renumber();
         _updateAudioVisualizer = true;
+    }
+
+    internal static bool HasInsertionOverlap(ObservableCollection<SubtitleLineViewModel> existing,
+        List<Paragraph> incoming, double firstStartTime, double positionMs)
+    {
+        if (incoming.Count == 0 || existing.Count == 0)
+        {
+            return false;
+        }
+
+        // Check the first cue while detecting non-chronological grids. This keeps
+        // early hits cheap and only permits stopping at a future row in a sorted grid.
+        var firstEnd = incoming[0].EndTime.TotalMilliseconds - firstStartTime + positionMs;
+        var sorted = true;
+        var lastStart = TimeSpan.MinValue;
+        for (var i = 0; i < existing.Count; i++)
+        {
+            var row = existing[i];
+            if (positionMs < row.EndTime.TotalMilliseconds && firstEnd > row.StartTime.TotalMilliseconds)
+            {
+                return true;
+            }
+
+            sorted &= row.StartTime >= lastStart;
+            lastStart = row.StartTime;
+        }
+
+        var cursor = 0;
+        var previousStart = positionMs;
+        for (var i = 1; i < incoming.Count; i++)
+        {
+            var line = incoming[i];
+            var start = line.StartTime.TotalMilliseconds - firstStartTime + positionMs;
+            var end = line.EndTime.TotalMilliseconds - firstStartTime + positionMs;
+            // Earlier incoming lines may overlap rows already passed.
+            if (!sorted || start < previousStart)
+            {
+                cursor = 0;
+            }
+
+            previousStart = start;
+            while (cursor < existing.Count)
+            {
+                var row = existing[cursor];
+                if (sorted && end <= row.StartTime.TotalMilliseconds)
+                {
+                    break;
+                }
+
+                if (start < row.EndTime.TotalMilliseconds && end > row.StartTime.TotalMilliseconds)
+                {
+                    return true;
+                }
+
+                cursor++;
+            }
+        }
+
+        return false;
     }
 
     [RelayCommand]
@@ -9759,6 +9821,24 @@ public partial class MainViewModel :
     }
 
     [RelayCommand]
+    private async Task ShowBridgeGapsSelectedLines()
+    {
+        var selected = SubtitleGridSelectedItems.Cast<SubtitleLineViewModel>().ToHashSet();
+        if (Window == null || selected.Count == 0)
+        {
+            return;
+        }
+
+        var toolApply = BeginToolApply(Se.Language.Main.Menu.BridgeGaps);
+        var result = await ShowDialogAsync<BridgeGapsWindow, BridgeGapsViewModel>(
+            vm => vm.Initialize(Subtitles, selected));
+        if (result.OkPressed)
+        {
+            EndToolApply(toolApply, result.ApplySelectedTimes);
+        }
+    }
+
+    [RelayCommand]
     private async Task ShowBridgeGaps()
     {
         if (Window == null)
@@ -9774,7 +9854,7 @@ public partial class MainViewModel :
 
         var toolApply = BeginToolApply(Se.Language.Main.Menu.BridgeGaps);
         var before = CaptureGridPosition();
-        var result = await ShowDialogAsync<BridgeGapsWindow, BridgeGapsViewModel>(vm => { vm.Initialize(Subtitles.Select(p => new SubtitleLineViewModel(p)).ToList()); });
+        var result = await ShowDialogAsync<BridgeGapsWindow, BridgeGapsViewModel>(vm => vm.Initialize(Subtitles));
 
         if (result.OkPressed)
         {
@@ -10606,6 +10686,31 @@ public partial class MainViewModel :
     }
 
     [RelayCommand]
+    private async Task ShowToolsFixMarkup()
+    {
+        if (Window == null)
+        {
+            return;
+        }
+
+        if (IsEmpty)
+        {
+            ShowSubtitleNotLoadedMessage();
+            return;
+        }
+
+        var idx = SelectedSubtitleIndex ?? 0;
+        var subtitle = GetUpdateSubtitleWithRowMap(out var rowByParagraphId);
+        var toolApply = BeginToolApply(Se.Language.Tools.FixMarkup.Title);
+        var viewModel = await ShowDialogAsync<FixMarkupWindow, FixMarkupViewModel>(vm => { vm.Initialize(subtitle); });
+
+        if (viewModel.OkPressed)
+        {
+            EndToolApply(toolApply, () => ApplyFixedSubtitle(viewModel.FixedSubtitle, rowByParagraphId, idx, SelectedSubtitleFormat));
+        }
+    }
+
+    [RelayCommand]
     private async Task ShowToolsFixNetflixErrors()
     {
         if (Window == null)
@@ -10848,6 +10953,12 @@ public partial class MainViewModel :
     [RelayCommand]
     private void ToggleAudioTracks()
     {
+        // The player may still expose tracks from the previous video while opening the next one.
+        if (_trackJobsTokenSource.IsCancellationRequested)
+        {
+            return;
+        }
+
         var control = GetVideoPlayerControl();
         if (control == null)
         {
@@ -10877,7 +10988,7 @@ public partial class MainViewModel :
     [RelayCommand]
     private void PickAudioTrack(object? parameter)
     {
-        if (string.IsNullOrEmpty(_videoFileName) || parameter == null)
+        if (_trackJobsTokenSource.IsCancellationRequested || string.IsNullOrEmpty(_videoFileName) || parameter == null)
         {
             return;
         }
@@ -10912,7 +11023,8 @@ public partial class MainViewModel :
     // switching track must not start an extraction when auto-generate is off (#13665).
     private void ReloadWaveformForCurrentAudioTrack(bool forceGeneration = false)
     {
-        if (string.IsNullOrEmpty(_videoFileName))
+        // Until Open completes, the filename still belongs to the previous video.
+        if (_trackJobsTokenSource.IsCancellationRequested || string.IsNullOrEmpty(_videoFileName))
         {
             return;
         }
@@ -10925,6 +11037,10 @@ public partial class MainViewModel :
         }
 
         _updateAudioVisualizer = true;
+
+        // Stop the previous extraction even when the new track is cached or auto-generation is off.
+        CancelTrackJobs();
+        _trackJobsTokenSource = new CancellationTokenSource();
 
         _ = LoadWaveformAndSpectrogram(_videoFileName, forceGeneration);
     }
@@ -11882,7 +11998,7 @@ public partial class MainViewModel :
         var videoFileName = !string.IsNullOrEmpty(_videoFileName) && File.Exists(_videoFileName) ? _videoFileName : string.Empty;
         if (string.IsNullOrEmpty(videoFileName))
         {
-            videoFileName = await _fileHelper.PickOpenVideoFile(Window!, Se.Language.General.OpenVideoFileTitle);
+            videoFileName = await _fileHelper.PickOpenVideoFile(Window!, Se.Language.General.OpenVideoFileTitle, lastOpenedFilePath: string.IsNullOrEmpty(_videoFileName) ? _subtitleFileName : _videoFileName);
             if (string.IsNullOrEmpty(videoFileName))
             {
                 return;
@@ -13279,7 +13395,7 @@ public partial class MainViewModel :
             UpdateShotChangesListMenuItem();
             if (AudioVisualizer.ShotChanges.Count == 0)
             {
-                ExtractShotChanges(new(_videoFileName, _audioTrack?.FfIndex ?? -1, _waveformLoadSequence));
+                ExtractShotChanges(new(_videoFileName, _audioTrack?.FfIndex ?? -1, _waveformLoadSequence), _trackJobsTokenSource.Token);
             }
 
             LoadChapters();
@@ -14118,6 +14234,8 @@ public partial class MainViewModel :
             return;
         }
 
+        _shortcutManager.ClearKeys(); // opens non-modal, so this window may never see the key up
+
         var ffmpegOk = await RequireFfmpegOk();
         if (!ffmpegOk)
         {
@@ -14149,6 +14267,8 @@ public partial class MainViewModel :
         {
             return;
         }
+
+        _shortcutManager.ClearKeys(); // opens non-modal, so this window may never see the key up
 
         var ffmpegOk = await RequireFfmpegOk();
         if (!ffmpegOk)
@@ -14363,7 +14483,7 @@ public partial class MainViewModel :
             AudioVisualizer.ShotChanges = result.FfmpegLines.Select(p => p.Seconds).ToList();
             UpdateShotChangesListMenuItem();
             _updateAudioVisualizer = true;
-            ShotChangesHelper.SaveShotChanges(_videoFileName, AudioVisualizer.ShotChanges, _audioTrack?.FfIndex ?? -1);
+            SaveShotChangesToDisk(AudioVisualizer.ShotChanges);
             ShowStatus(string.Format(Se.Language.Main.XShotChangedLoaded, AudioVisualizer.ShotChanges.Count));
         }
     }
@@ -14391,19 +14511,7 @@ public partial class MainViewModel :
             var shotChanges = result.ShotChanges.Select(p => p.Seconds).ToList();
             AudioVisualizer.ShotChanges = shotChanges;
 
-            // Deleting/clearing in the list must reach the disk too, or the removed shot
-            // changes are back the next time the video is opened.
-            if (!string.IsNullOrEmpty(_videoFileName))
-            {
-                if (shotChanges.Count == 0)
-                {
-                    ShotChangesHelper.DeleteShotChanges(_videoFileName, _audioTrack?.FfIndex ?? -1);
-                }
-                else
-                {
-                    ShotChangesHelper.SaveShotChanges(_videoFileName, shotChanges, _audioTrack?.FfIndex ?? -1);
-                }
-            }
+            SaveShotChangesToDisk(shotChanges);
         }
 
         if (result.GoToPressed && result.SelectedShotChange != null)
@@ -14429,10 +14537,6 @@ public partial class MainViewModel :
         if (idx >= 0)
         {
             RemoveShotChange(idx);
-            if (AudioVisualizer.ShotChanges.Count == 0)
-            {
-                ShotChangesHelper.DeleteShotChanges(_videoFileName, _audioTrack?.FfIndex ?? -1);
-            }
         }
         else
         {
@@ -14441,7 +14545,7 @@ public partial class MainViewModel :
             list.Add(cp);
             list.Sort();
             AudioVisualizer.ShotChanges = list;
-            ShotChangesHelper.SaveShotChanges(_videoFileName, list, _audioTrack?.FfIndex ?? -1);
+            SaveShotChangesToDisk(list);
         }
 
         UpdateShotChangesListMenuItem();
@@ -15161,7 +15265,7 @@ public partial class MainViewModel :
         }
 
         var toolApply = BeginToolApply(Se.Language.Main.Menu.ChangeFrameRate);
-        var result = await ShowDialogAsync<ChangeFrameRateWindow, ChangeFrameRateViewModel>(vm => { vm.Initialize(_videoFileName, (double)(_mediaInfo?.FramesRate ?? 0), Se.Settings.General.CurrentFrameRate); });
+        var result = await ShowDialogAsync<ChangeFrameRateWindow, ChangeFrameRateViewModel>(vm => { vm.Initialize(_videoFileName, (double)(_mediaInfo?.FramesRate ?? 0), Se.Settings.General.CurrentFrameRate, _subtitleFileName); });
         if (result.OkPressed)
         {
             EndToolApply(toolApply, () => ChangeFrameRateViewModel.ChangeFrameRate(Subtitles, result.SelectedFromFrameRate, result.SelectedToFrameRate));
@@ -16493,6 +16597,12 @@ public partial class MainViewModel :
         // scroll helper keeps one pending index, last writer wins - so the row the user was
         // editing was lost on Apply and on OK after Apply (issue #14421).
         var selectedIndex = SubtitleGrid.SelectedIndex;
+
+        if (!Se.Settings.Tools.RememberFindHistory)
+        {
+            _findViewModel?.SearchHistory.Clear();
+            _replaceViewModel?.SearchHistory.Clear();
+        }
 
         // An import or a reset can change the interface language, which Options > Language
         // applies at once but this path never did - the old language stayed until a restart
@@ -19592,6 +19702,13 @@ public partial class MainViewModel :
             return;
         }
 
+        if (selectedItems.Count > 1)
+        {
+            // Closing the dialog gives the focus back to the text box, if it had it before. With
+            // several lines selected, the color is still for all of them (#17769).
+            colorTextBoxSelection = _ => false;
+        }
+
         if (IsFormatTeletext)
         {
             await ShowTeletextColorPicker(selectedItems, colorTextBoxSelection);
@@ -20116,7 +20233,7 @@ public partial class MainViewModel :
             item.Text = item.Text.Replace("\\i1", string.Empty);
             item.Text = item.Text.Replace("\\i0", string.Empty);
 
-            item.Text = HtmlUtil.RemoveOpenCloseTags(item.Text, "i");
+            item.Text = HtmlUtil.RemoveEmptyFontTags(HtmlUtil.RemoveOpenCloseTags(item.Text, "i"));
         }
 
         _shortcutManager.ClearKeys();
@@ -20138,7 +20255,7 @@ public partial class MainViewModel :
             item.Text = item.Text.Replace("\\b1", string.Empty);
             item.Text = item.Text.Replace("\\b0", string.Empty);
 
-            item.Text = HtmlUtil.RemoveOpenCloseTags(item.Text, "b");
+            item.Text = HtmlUtil.RemoveEmptyFontTags(HtmlUtil.RemoveOpenCloseTags(item.Text, "b"));
         }
 
         _shortcutManager.ClearKeys();
@@ -20160,7 +20277,7 @@ public partial class MainViewModel :
             item.Text = item.Text.Replace("\\u1", string.Empty);
             item.Text = item.Text.Replace("\\u0", string.Empty);
 
-            item.Text = HtmlUtil.RemoveOpenCloseTags(item.Text, "u");
+            item.Text = HtmlUtil.RemoveEmptyFontTags(HtmlUtil.RemoveOpenCloseTags(item.Text, "u"));
         }
 
         _shortcutManager.ClearKeys();
@@ -20195,6 +20312,23 @@ public partial class MainViewModel :
     }
 
     [RelayCommand]
+    private void RemoveFormattingFontSize()
+    {
+        var selectedItems = GetSelectedEditableSubtitles();
+        if (selectedItems.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var item in selectedItems)
+        {
+            item.Text = RemoveFormattingUtil.Remove(item.Text, RemoveFormattingType.FontSize);
+        }
+
+        _shortcutManager.ClearKeys();
+    }
+
+    [RelayCommand]
     private void RemoveFormattingAligment()
     {
         var selectedItems = GetSelectedEditableSubtitles();
@@ -20205,7 +20339,7 @@ public partial class MainViewModel :
 
         foreach (var item in selectedItems)
         {
-            item.Text = HtmlUtil.RemoveAssAlignmentTags(item.Text);
+            item.Text = HtmlUtil.RemoveEmptyFontTags(HtmlUtil.RemoveAssAlignmentTags(item.Text));
         }
 
         _shortcutManager.ClearKeys();
@@ -20291,22 +20425,8 @@ public partial class MainViewModel :
             WindowService.KeepTopmostWhileOwnerActive(window, Window!);
             _findViewModel = vm;
 
-            var selectedText = string.Empty;
             var textBox = GetFindTextBox(EditTextBoxOriginal.IsFocused);
-            if (textBox != null && !string.IsNullOrEmpty(textBox.SelectedText))
-            {
-                selectedText = textBox.SelectedText;
-            }
-
-            if ((string.IsNullOrEmpty(selectedText) || string.Equals(selectedText, _findService.CurrentTextFound, _findService.CurrentFindMode == FindMode.CaseInsensitive ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
-                && !string.IsNullOrEmpty(_findService.SearchText))
-            {
-                selectedText = _findService.SearchText; // last search pattern - may have significant edge spaces
-            }
-            else
-            {
-                selectedText = selectedText.Trim();
-            }
+            var selectedText = _findService.GetSearchTextForDialog(textBox?.SelectedText ?? string.Empty, trimSelection: true);
 
             vm.InitializeFindData(_findService, subs, selectedText, this, origs);
             window.AddHandler(InputElement.KeyDownEvent, _shortcutManager.OnKeyPressed, RoutingStrategies.Tunnel);
@@ -20370,7 +20490,7 @@ public partial class MainViewModel :
 
         if (_findViewModel != null)
         {
-            _findViewModel.InitializeFindData(_findService, subs, _findService.SearchText, this, origs);
+            _findViewModel.InitializeFindData(_findService, subs, _findService.GetSearchTextForDialog(), this, origs);
         }
 
         if (_replaceViewModel != null)
@@ -20679,18 +20799,8 @@ public partial class MainViewModel :
             WindowService.KeepTopmostWhileOwnerActive(window, Window!);
             _replaceViewModel = vm;
 
-            var selectedText = string.Empty;
             var textBox = GetFindTextBox(EditTextBoxOriginal.IsFocused);
-            if (textBox != null && !string.IsNullOrEmpty(textBox.SelectedText))
-            {
-                selectedText = textBox.SelectedText;
-            }
-
-            if ((string.IsNullOrEmpty(selectedText) || string.Equals(selectedText, _findService.CurrentTextFound, _findService.CurrentFindMode == FindMode.CaseInsensitive ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
-                && !string.IsNullOrEmpty(_findService.SearchText))
-            {
-                selectedText = _findService.SearchText;
-            }
+            var selectedText = _findService.GetSearchTextForDialog(textBox?.SelectedText ?? string.Empty);
 
             vm.InitializeFindData(_findService, subs, selectedText, this, origs, CanEditOriginal);
             if (!string.IsNullOrEmpty(findSearchText))
@@ -23082,12 +23192,7 @@ public partial class MainViewModel :
 
         vp.SeekToSubtitleStart(s.StartTime.TotalSeconds);
 
-        if (AudioVisualizer != null && AudioVisualizer.WavePeaks != null)
-        {
-            AudioVisualizerCenterOnPositionIfNeeded(s.StartTime.TotalSeconds);
-        }
-
-        _updateAudioVisualizer = true;
+        PositionWaveformOnSubtitleJump(s, s.StartTime.TotalSeconds, WaveformJumpSource.StartShortcut);
     }
 
     /// <summary>
@@ -29002,13 +29107,19 @@ public partial class MainViewModel :
             return;
         }
 
-        if (shotChanges.Count == 0)
+        // A manual edit supersedes detection for this load, without invalidating
+        // pending audio peaks. Serialize with the worker's final check and write.
+        Volatile.Write(ref _editedShotChangesSequence, Volatile.Read(ref _waveformLoadSequence));
+        lock (_shotChangesSaveLock)
         {
-            ShotChangesHelper.DeleteShotChanges(_videoFileName, _audioTrack?.FfIndex ?? -1);
-        }
-        else
-        {
-            ShotChangesHelper.SaveShotChanges(_videoFileName, shotChanges, _audioTrack?.FfIndex ?? -1);
+            if (shotChanges.Count == 0)
+            {
+                ShotChangesHelper.DeleteShotChanges(_videoFileName, _audioTrack?.FfIndex ?? -1);
+            }
+            else
+            {
+                ShotChangesHelper.SaveShotChanges(_videoFileName, shotChanges, _audioTrack?.FfIndex ?? -1);
+            }
         }
     }
 
@@ -29025,10 +29136,7 @@ public partial class MainViewModel :
             temp.RemoveAt(idx);
             AudioVisualizer.ShotChanges = temp;
 
-            if (!string.IsNullOrEmpty(_videoFileName))
-            {
-                ShotChangesHelper.SaveShotChanges(_videoFileName, temp, _audioTrack?.FfIndex ?? -1);
-            }
+            SaveShotChangesToDisk(temp);
         }
     }
 
@@ -31325,7 +31433,13 @@ public partial class MainViewModel :
         // SetSubtitleFormat changes the format programmatically, which bypasses the format-change
         // handler that would inject the default ASSA style. Apply it here so a "Save as" to ASS
         // from a style-less format (e.g. SRT) uses the configured default style, not Arial (#11788).
+        var newAssa = saveAsResult.SubtitleFormat is AdvancedSubStationAlpha &&
+                      !AssaStyleStorageHelper.HasSsaOrAssaStyles(_subtitle.Header);
         AssaStyleStorageHelper.ApplyDefaultStorageStyleForFormatConversion(_subtitle, saveAsResult.SubtitleFormat);
+        if (newAssa)
+        {
+            SetAssaResolution(true);
+        }
 
         var result = await SaveSubtitle();
         AddToRecentFiles(true);
@@ -31612,7 +31726,6 @@ public partial class MainViewModel :
 
     internal async void OnClosing(object? sender, WindowClosingEventArgs e)
     {
-        _videoOpenTokenSource?.Cancel();
         StopSpeakFromLine();
         _microphoneRecorder?.Dispose();
         _microphoneRecorder = null;
@@ -31725,6 +31838,7 @@ public partial class MainViewModel :
     private void CleanUp()
     {
         _isCleanedUp = true;
+        CancelVideoJobs();
         StopBackgroundWork();
         StopSpeechOnlyWaveform();
 
@@ -32178,7 +32292,14 @@ public partial class MainViewModel :
 
     private async Task VideoOpenFile(string videoFileName, int desiredAudioTrackId = -1, double startPositionSeconds = 0) // OpenVideoFile
     {
+        // A close or a newer open can overtake us even before the player is available.
+        var openSequence = ++_videoOpenSequence;
         await _startupFfmpeg;
+        if (_isCleanedUp || openSequence != _videoOpenSequence)
+        {
+            return;
+        }
+
         var vp = GetVideoPlayerControl();
         if (vp == null)
         {
@@ -32192,6 +32313,11 @@ public partial class MainViewModel :
             while (vp == null && DateTime.UtcNow < waitUntil)
             {
                 await Task.Delay(50);
+                if (_isCleanedUp || openSequence != _videoOpenSequence)
+                {
+                    return;
+                }
+
                 vp = GetVideoPlayerControl();
             }
 
@@ -32203,21 +32329,28 @@ public partial class MainViewModel :
             }
         }
 
-        _videoOpenTokenSource?.Cancel();
+        CancelVideoJobs();
+        _videoOpenTokenSource = new CancellationTokenSource();
+        var token = _videoOpenTokenSource.Token;
         Interlocked.Increment(ref _waveformLoadSequence);
         _audioTrack = null;
         ApplyFrontCenterAudio(); // off while loading - the new file may be stereo (#17233)
         ClearSubtitleEndPreview();
-        await vp.Open(videoFileName, startPositionSeconds);
+        await vp.Open(videoFileName, startPositionSeconds, token);
+        if (token.IsCancellationRequested)
+        {
+            return;
+        }
+
         _videoFileName = videoFileName;
+        _trackJobsTokenSource = new CancellationTokenSource();
         UpdateFrameGridOffset(videoFileName);
         RefreshSubtitlePreview();
 
         if (IsValidUrl(videoFileName))
         {
-            _videoFileName = videoFileName;
             await AddEmptyWaveform(videoFileName);
-            if (_videoFileName == videoFileName)
+            if (!token.IsCancellationRequested && _videoFileName == videoFileName)
             {
                 IsVideoLoaded = true;
             }
@@ -32233,6 +32366,10 @@ public partial class MainViewModel :
         // filename ({hash}.wav) on the first open vs. a track-suffixed one ({hash}-N.wav) on
         // later opens, causing the waveform to be regenerated on re-open.
         await vp.WaitForPlayersReadyAsync();
+        if (token.IsCancellationRequested)
+        {
+            return;
+        }
 
         // Resolve _audioTrack before LoadWaveformAndSpectrogram so it sees the right FfIndex (and we don't race LoadAudioTrackMenuItems).
         if (vp.VideoPlayer != null)
@@ -32323,6 +32460,11 @@ public partial class MainViewModel :
     // the user switched audio track again, or opened another video - does not apply its result
     // over the newer one.
     private int _waveformLoadSequence;
+    private int _editedShotChangesSequence = -1;
+    private readonly Lock _shotChangesSaveLock = new();
+
+    private bool CanUpdateShotChanges(WaveformRequest request) =>
+        IsCurrent(request) && request.Sequence != Volatile.Read(ref _editedShotChangesSequence);
 
     internal readonly record struct WaveformRequest(string Video, int Track, int Sequence);
 
@@ -32330,7 +32472,7 @@ public partial class MainViewModel :
         new(video, track, Interlocked.Increment(ref _waveformLoadSequence));
 
     private bool IsCurrent(WaveformRequest request) =>
-        request.Sequence == Volatile.Read(ref _waveformLoadSequence) && request.Video == _videoFileName;
+        !_isCleanedUp && request.Sequence == Volatile.Read(ref _waveformLoadSequence) && request.Video == _videoFileName;
 
     // Check ownership on the UI thread, after any intervening track switch or video close.
     private void PostWaveformUpdate(WaveformRequest request, Action apply,
@@ -32394,7 +32536,7 @@ public partial class MainViewModel :
         {
             // The waveform cache can change between versions or channel mixes
             // while the same video's edited shot changes remain valid (#17790).
-            if (AudioVisualizer != null)
+            if (AudioVisualizer != null && CanUpdateShotChanges(request))
             {
                 AudioVisualizer.ShotChanges = cached.ShotChanges;
                 UpdateShotChangesListMenuItem();
@@ -32447,11 +32589,14 @@ public partial class MainViewModel :
 
             InitializeWaveformDisplayMode();
 
-            AudioVisualizer.ShotChanges = cached.ShotChanges;
-            UpdateShotChangesListMenuItem();
-            if (AudioVisualizer.ShotChanges.Count == 0)
+            if (CanUpdateShotChanges(request))
             {
-                ExtractShotChanges(request);
+                AudioVisualizer.ShotChanges = cached.ShotChanges;
+                UpdateShotChangesListMenuItem();
+                if (AudioVisualizer.ShotChanges.Count == 0)
+                {
+                    ExtractShotChanges(request, _trackJobsTokenSource.Token);
+                }
             }
 
             // Session-restore on startup sets the video position to the last-edited
@@ -32685,27 +32830,42 @@ public partial class MainViewModel :
             AudioVisualizer.ShowClickToGenerateHint = false;
         }
 
-        var tempWaveFileName = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid()}.wav");
-        var process = WaveFileExtractor.GetCommandLineProcess(videoFileName, trackNumber, tempWaveFileName,
-            "acodec=s16l", out var encoderName);
-
-        // For ffmpeg, ask it for machine-readable progress on stdout so we can show a real percentage
-        // instead of a static "Extracting wave info..." label. We need the total media duration to turn
-        // ffmpeg's "out_time_us" into a percent; read it here on the UI thread.
-        var totalDurationSeconds = 0.0;
-        if (encoderName.StartsWith("FFmpeg", StringComparison.OrdinalIgnoreCase))
+        try
         {
-            totalDurationSeconds = GetVideoPlayerControl()?.VideoPlayer?.Duration ?? 0;
-            if (totalDurationSeconds > 0)
-            {
-                process.StartInfo.Arguments = "-nostats -progress pipe:1 " + process.StartInfo.Arguments;
-                process.StartInfo.RedirectStandardOutput = true;
-            }
-        }
+            var tempWaveFileName = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid()}.wav");
+            var process = WaveFileExtractor.GetCommandLineProcess(videoFileName, trackNumber, tempWaveFileName,
+                "acodec=s16l", out var encoderName);
 
-        var request = new WaveformRequest(videoFileName, trackNumber, _waveformLoadSequence);
-        _ = Task.Run(() => ExtractWaveformAndSpectrogramAndShotChanges(process, tempWaveFileName,
-            peakWaveFileName, spectrogramFileName, request, totalDurationSeconds));
+            // For ffmpeg, ask it for machine-readable progress on stdout so we can show a real percentage
+            // instead of a static "Extracting wave info..." label. We need the total media duration to turn
+            // ffmpeg's "out_time_us" into a percent; read it here on the UI thread.
+            var totalDurationSeconds = 0.0;
+            if (encoderName.StartsWith("FFmpeg", StringComparison.OrdinalIgnoreCase))
+            {
+                totalDurationSeconds = GetVideoPlayerControl()?.VideoPlayer?.Duration ?? 0;
+                if (totalDurationSeconds > 0)
+                {
+                    process.StartInfo.Arguments = "-nostats -progress pipe:1 " + process.StartInfo.Arguments;
+                    process.StartInfo.RedirectStandardOutput = true;
+                }
+            }
+
+            var request = new WaveformRequest(videoFileName, trackNumber, _waveformLoadSequence);
+            var token = _trackJobsTokenSource.Token;
+            _ = Task.Run(() => ExtractWaveformAndSpectrogramAndShotChanges(process, tempWaveFileName,
+                peakWaveFileName, spectrogramFileName, request, token, totalDurationSeconds));
+        }
+        catch
+        {
+            // Nothing will remove the entry once the worker is not started, and a load of
+            // this track waits for as long as it is listed.
+            lock (_waveformsBeingGeneratedLock)
+            {
+                _waveformsBeingGenerated.Remove(peakWaveFileName);
+            }
+
+            throw;
+        }
     }
 
     // Handler for clicking the empty waveform (auto-generate off, or ffmpeg was missing when
@@ -32771,7 +32931,7 @@ public partial class MainViewModel :
             return;
         }
 
-        if (_mediaInfo == null || _mediaInfo.Dimension.Width <= 0)
+        if (_mediaInfo == null || _mediaInfo.Dimension.Width <= 0 || _mediaInfo.Dimension.Height <= 0)
         {
             return;
         }
@@ -32912,7 +33072,7 @@ public partial class MainViewModel :
     [RelayCommand]
     private async Task GetFrameRateFromVideoFile()
     {
-        var fileName = await _fileHelper.PickOpenVideoFile(Window!, Se.Language.General.OpenVideoFileTitle);
+        var fileName = await _fileHelper.PickOpenVideoFile(Window!, Se.Language.General.OpenVideoFileTitle, lastOpenedFilePath: string.IsNullOrEmpty(_videoFileName) ? _subtitleFileName : _videoFileName);
         if (string.IsNullOrEmpty(fileName))
         {
             _shortcutManager.ClearKeys();
@@ -33233,6 +33393,7 @@ public partial class MainViewModel :
         string peakWaveFileName,
         string spectrogramFolderName,
         WaveformRequest request,
+        CancellationToken token,
         double totalDurationSeconds = 0)
     {
         var videoFileName = request.Video;
@@ -33242,7 +33403,7 @@ public partial class MainViewModel :
         Process? previousProcess;
         lock (_waveformsBeingGeneratedLock)
         {
-            if (!IsCurrent(request))
+            if (!IsCurrent(request) || token.IsCancellationRequested)
             {
                 _waveformsBeingGenerated.Remove(peakWaveFileName);
                 process.Dispose();
@@ -33274,7 +33435,11 @@ public partial class MainViewModel :
 
         try
         {
-            process.Start();
+            using var killOnCancel = StartVideoJob(process, token);
+            if (killOnCancel == null)
+            {
+                return;
+            }
 
             // When ffmpeg progress was enabled (StartWaveformExtraction), drain its stdout and turn
             // "out_time_us" into a live percentage in the status label.
@@ -33284,10 +33449,10 @@ public partial class MainViewModel :
                 process.BeginOutputReadLine();
             }
 
-            _videoOpenTokenSource = new CancellationTokenSource();
-            while (!process.HasExited)
+            await process.WaitForExitAsync(CancellationToken.None);
+            if (token.IsCancellationRequested)
             {
-                await Task.Delay(100, _videoOpenTokenSource.Token);
+                return;
             }
 
             // A newer extraction superseded us (and likely killed our ffmpeg). Bail silently so we
@@ -33337,12 +33502,6 @@ public partial class MainViewModel :
                 return;
             }
 
-            if (_videoOpenTokenSource.IsCancellationRequested)
-            {
-                DeleteTempFile(tempWaveFileName);
-                return;
-            }
-
             if (File.Exists(tempWaveFileName))
             {
                 WaveformGeneratingText = Se.Language.Main.GeneratingWaveformDotDotDot;
@@ -33361,7 +33520,7 @@ public partial class MainViewModel :
                 if (Se.Settings.Waveform.GenerateSpectrogram)
                 {
                     WaveformGeneratingText = Se.Language.Main.GeneratingSpectrogramDotDotDot;
-                    spectrogram = waveFile.GenerateSpectrogram(delayMilliseconds, spectrogramFolderName, _videoOpenTokenSource.Token);
+                    spectrogram = waveFile.GenerateSpectrogram(delayMilliseconds, spectrogramFolderName, token);
                     if (WasCancelled())
                     {
                         spectrogram.Dispose();
@@ -33372,9 +33531,8 @@ public partial class MainViewModel :
 
                 PostExtractedWaveform(request, peakWaveFileName, wavePeaks, spectrogram);
 
-                if (_videoOpenTokenSource.IsCancellationRequested)
+                if (token.IsCancellationRequested)
                 {
-                    DeleteTempFile(tempWaveFileName);
                     return;
                 }
             }
@@ -33382,9 +33540,9 @@ public partial class MainViewModel :
             // Check for saved or manually edited cuts on the UI thread, but
             // keep the ffmpeg timeline probe and process startup on this worker.
             if (Se.Settings.Waveform.ShotChangesAutoGenerate && IsCurrent(request) &&
-                await Dispatcher.UIThread.InvokeAsync(() => IsCurrent(request) && AudioVisualizer?.ShotChanges.Count == 0))
+                await Dispatcher.UIThread.InvokeAsync(() => CanUpdateShotChanges(request) && AudioVisualizer?.ShotChanges.Count == 0))
             {
-                ExtractShotChanges(request);
+                ExtractShotChanges(request, token);
             }
         }
         finally
@@ -33397,7 +33555,8 @@ public partial class MainViewModel :
                 WaveformGeneratingText = string.Empty;
             }
 
-            System.Threading.Interlocked.CompareExchange(ref _currentWaveExtractionProcess, null, process);
+            Interlocked.CompareExchange(ref _currentWaveExtractionProcess, null, process);
+            process.Dispose();
             DeleteTempFile(tempWaveFileName);
             lock (_waveformsBeingGeneratedLock)
             {
@@ -33455,10 +33614,11 @@ public partial class MainViewModel :
         });
     }
 
-    private void ExtractShotChanges(WaveformRequest request)
+    private void ExtractShotChanges(WaveformRequest request, CancellationToken token)
     {
         var videoFileName = request.Video;
-        if (!Se.Settings.Waveform.ShotChangesAutoGenerate)
+        if (!Se.Settings.Waveform.ShotChangesAutoGenerate || token.IsCancellationRequested ||
+            !CanUpdateShotChanges(request))
         {
             return;
         }
@@ -33501,7 +33661,13 @@ public partial class MainViewModel :
 
         var ffmpegProcess = FfmpegGenerator.GetProcess(arguments, onFfmpegOutput);
 #pragma warning disable CA1416 // Validate platform compatibility
-        ffmpegProcess.Start();
+        var registration = StartVideoJob(ffmpegProcess, token);
+        if (registration == null)
+        {
+            ffmpegProcess.Dispose();
+            return;
+        }
+
         try
         {
             // Scene detection decodes every frame of the whole video with all cores. At
@@ -33521,32 +33687,25 @@ public partial class MainViewModel :
 
         _ = Task.Run(async () =>
         {
+            using var ownedProcess = ffmpegProcess;
+            using var killOnCancel = registration.Value;
             var publishedCount = 0;
             while (!ffmpegProcess.HasExited)
             {
-                if (_videoOpenTokenSource.IsCancellationRequested)
+                if (!CanUpdateShotChanges(request))
                 {
-                    try
-                    {
-                        ffmpegProcess.Kill(true);
-                    }
-                    catch
-                    {
-                        // ignore
-                    }
-
+                    KillProcess(ffmpegProcess);
                     break;
                 }
 
                 publishedCount = PublishShotChanges(request, collected, publishedCount);
 
-                // Deliberately NOT the cancellation token: cancel almost always lands
-                // while this delay is pending, and a token here would throw us out of
-                // the loop before the Kill above ever runs, orphaning ffmpeg.
                 await Task.Delay(100, CancellationToken.None).ConfigureAwait(false);
             }
 
-            if (!_videoOpenTokenSource.IsCancellationRequested)
+            // Drain the redirected streams before saving the last cuts and disposing the process.
+            await ffmpegProcess.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
+            if (!token.IsCancellationRequested && CanUpdateShotChanges(request))
             {
                 PublishShotChanges(request, collected, publishedCount);
 
@@ -33556,9 +33715,20 @@ public partial class MainViewModel :
                     finalList = new List<double>(collected);
                 }
 
-                ShotChangesHelper.SaveShotChanges(videoFileName, finalList, request.Track);
+                SaveDetectedShotChanges(request, finalList);
             }
         });
+    }
+
+    internal void SaveDetectedShotChanges(WaveformRequest request, List<double> finalList)
+    {
+        lock (_shotChangesSaveLock)
+        {
+            if (CanUpdateShotChanges(request))
+            {
+                ShotChangesHelper.SaveShotChanges(request.Video, finalList, request.Track);
+            }
+        }
     }
 
     /// <summary>
@@ -33567,7 +33737,7 @@ public partial class MainViewModel :
     /// callback thread writes to. No-op (returns <paramref name="publishedCount"/>) when
     /// nothing new arrived since the last publish.
     /// </summary>
-    private int PublishShotChanges(WaveformRequest request, List<double> collected, int publishedCount)
+    internal int PublishShotChanges(WaveformRequest request, List<double> collected, int publishedCount)
     {
         List<double> snapshot;
         lock (collected)
@@ -33582,7 +33752,7 @@ public partial class MainViewModel :
 
         PostWaveformUpdate(request, () =>
         {
-            if (AudioVisualizer != null)
+            if (CanUpdateShotChanges(request) && AudioVisualizer != null)
             {
                 AudioVisualizer.ShotChanges = snapshot;
                 _updateAudioVisualizer = true;
@@ -33635,11 +33805,61 @@ public partial class MainViewModel :
         });
     }
 
+    private void CancelVideoJobs()
+    {
+        _videoOpenTokenSource.Cancel();
+        CancelTrackJobs();
+    }
+
+    // Waveform and shot detection belong to the track. Switching tracks must leave
+    // an in-flight video open alone. Cancel runs the kill callbacks before we return.
+    private void CancelTrackJobs()
+    {
+        lock (_videoJobStartLock)
+        {
+            _trackJobsTokenSource.Cancel();
+        }
+    }
+
+    // Shutdown can exit the app immediately after cancellation. Don't leave a running
+    // child waiting for a worker to register its kill callback.
+    private CancellationTokenRegistration? StartVideoJob(Process process, CancellationToken token)
+    {
+        lock (_videoJobStartLock)
+        {
+            if (token.IsCancellationRequested)
+            {
+                return null;
+            }
+
+            process.Start();
+            return token.Register(() => KillProcess(process));
+        }
+    }
+
+    private static void KillProcess(Process process)
+    {
+        try
+        {
+            if (!process.HasExited)
+            {
+#pragma warning disable CA1416 // Validate platform compatibility
+                process.Kill(true);
+#pragma warning restore CA1416
+            }
+        }
+        catch
+        {
+            // best effort - already gone or disposed
+        }
+    }
+
     private void VideoCloseFile()
     {
         _deferredStartupVideo = null;
+        _videoOpenSequence++;
         Interlocked.Increment(ref _waveformLoadSequence);
-        _videoOpenTokenSource?.Cancel();
+        CancelVideoJobs();
         ClearSubtitleEndPreview();
         GetVideoPlayerControl()?.Close();
         _videoFileName = string.Empty;
@@ -35584,6 +35804,12 @@ public partial class MainViewModel :
     /// </summary>
     internal void OnWindowActivated(object? sender, EventArgs e)
     {
+        // With several editor windows (File > New window) these follow the one in use; the
+        // window created last used to keep them, also after it was closed.
+        UiUtil.CurrentSubtitleFileNameProvider = GetSubtitleFileNameForTitles;
+        SubtitleLineViewModel.AssaHeaderProvider =
+            SelectedSubtitleFormat is AdvancedSubStationAlpha or SubStationAlpha ? GetAssaHeader : null;
+
         var previous = _focusBeforeWindowDeactivated;
         _focusBeforeWindowDeactivated = null;
         var gridOrigin = _gridFocusBeforeWaveformHover;
@@ -36208,9 +36434,10 @@ public partial class MainViewModel :
                 return;
             }
 
-            // While the menu bar owns keyboard focus, let it handle its own arrow/Enter navigation
-            // instead of consuming those keys as shortcuts.
-            if (IsMainMenuFocused())
+            // A focused menu bar can still receive bound arrow shortcuts when no drop-down is open (#15720).
+            var menuFocused = IsMainMenuFocused();
+            if (menuFocused && (k is not (Key.Left or Key.Right) || keyEventArgs.KeyModifiers == KeyModifiers.None ||
+                                Menu.Items.OfType<MenuItem>().Any(item => item.IsSubMenuOpen)))
             {
                 return;
             }
@@ -36225,6 +36452,12 @@ public partial class MainViewModel :
             _shortcutManager.OnKeyPressed(this, keyEventArgs);
             if (_shortcutManager.ActiveKeyCount == 0)
             {
+                return;
+            }
+
+            if (menuFocused && _shortcutManager.CheckShortcuts(keyEventArgs, CategoryGeneralLower) == null)
+            {
+                _shortcutManager.ClearKeys();
                 return;
             }
 
@@ -36324,9 +36557,15 @@ public partial class MainViewModel :
                         return;
                     }
 
-                    if (!Se.Settings.Tools.AllowSingleLetterShortcutsInTextbox && !AlwaysAllowedSingleKeyShortcuts.Contains(key) && isBareKeyChord)
+                    // Let the normal shortcut dispatch consume bound keypad keys in subtitle editors
+                    // (#17855). Use the logical key so NumLock-off navigation stays with the editor.
+                    var isEditorNumPadKey = keyEventArgs.KeyModifiers == KeyModifiers.None &&
+                        keyEventArgs.Key is (>= Key.NumPad0 and <= Key.NumPad9 or Key.Add or Key.Subtract or Key.Multiply or Key.Divide) &&
+                        (EditTextBox.IsFocused || EditTextBoxOriginal.IsFocused);
+                    if (isBareKeyChord && !isEditorNumPadKey && !Se.Settings.Tools.AllowSingleLetterShortcutsInTextbox &&
+                        !AlwaysAllowedSingleKeyShortcuts.Contains(key))
                     {
-                        return; // allow single key shortcuts in text input if enabled in settings, or if it's not an allowed single key shortcut
+                        return;
                     }
                 }
             }
@@ -36439,14 +36678,7 @@ public partial class MainViewModel :
                         {
                             vp.SeekToSubtitleStart(item.StartTime.TotalSeconds);
                             SelectAndScrollToRow(idx.Value);
-                            if (AudioVisualizer != null &&
-                                (item.StartTime.TotalSeconds < AudioVisualizer.StartPositionSeconds ||
-                                 item.StartTime.TotalSeconds + 0.2 > AudioVisualizer.EndPositionSeconds))
-                            {
-                                AudioVisualizer.CenterOnPosition(item);
-                            }
-
-                            _updateAudioVisualizer = true;
+                            PositionWaveformOnSubtitleJump(item, item.StartTime.TotalSeconds, WaveformJumpSource.Enter);
                         }
                     }
 
@@ -36619,7 +36851,7 @@ public partial class MainViewModel :
         // and which control held focus, since that is the last moment before Avalonia takes it.
         if (e.Key is Key.LeftAlt or Key.RightAlt && e.Route == RoutingStrategies.Tunnel)
         {
-            _mainMenuActiveBeforeAltRelease = Menu is { IsOpen: true } || IsMainMenuFocused();
+            _mainMenuActiveBeforeAltRelease = Menu is { IsOpen: true };
             _focusBeforeAltChord = Window?.FocusManager?.GetFocusedElement() as Control;
         }
 
@@ -38260,6 +38492,37 @@ public partial class MainViewModel :
         }
     }
 
+    /// <summary>
+    /// Lets go of what outlives this editor window, so a closed one (File > New window) can be
+    /// garbage collected: the singleton image source and the static callbacks point at this
+    /// view model, and the service container keeps every undo manager it made until the app exits.
+    /// Only for a window that has closed - the view model cannot be used again.
+    /// </summary>
+    internal void ReleaseAfterClosed()
+    {
+        StopBackgroundWork();
+        _ocrImageSourceHolder.Changed -= OnOcrImageSourceChanged;
+        WindowService.UnregisterUndockedTopmostSetter(SetUndockedWindowsTopmost);
+        _undoRedoManager.Dispose();
+
+        if (UiUtil.CurrentSubtitleFileNameProvider == GetSubtitleFileNameForTitles)
+        {
+            UiUtil.CurrentSubtitleFileNameProvider = null;
+        }
+
+        if (SubtitleLineViewModel.AssaHeaderProvider == GetAssaHeader)
+        {
+            SubtitleLineViewModel.AssaHeaderProvider = null;
+        }
+    }
+
+    private string? GetSubtitleFileNameForTitles() => _subtitleFileName;
+
+    private string? GetAssaHeader() => _subtitle?.Header;
+
+    private void OnOcrImageSourceChanged(object? sender, EventArgs e) =>
+        Dispatcher.UIThread.Post(() => HasOcrImageSource = _ocrImageSourceHolder.Source is { Count: > 0 });
+
     // Preview settle window after the last keystroke. Deliberately shorter than
     // IsUserEditing()'s 500 ms undo window: the expensive serialize now runs off the UI
     // thread in MpvReloader.RefreshMpv, so a refresh landing in a short typing pause no
@@ -39231,7 +39494,7 @@ public partial class MainViewModel :
             if (Se.Settings.General.SubtitleDoubleClickAction == SubtitleDoubleClickActionType.GoToSubtitleOnly.ToString())
             {
                 vp.SeekToSubtitleStart(seconds);
-                AudioVisualizerCenterOnPositionIfNeeded(selectedItem, seconds);
+                PositionWaveformOnSubtitleJump(selectedItem, seconds);
                 return;
             }
 
@@ -39240,7 +39503,7 @@ public partial class MainViewModel :
                 SeekVideoPlayer(vp, seconds);
                 PinPlayheadTo(seconds);
                 PlayVideo(vp);
-                AudioVisualizerCenterOnPositionIfNeeded(selectedItem, seconds);
+                PositionWaveformOnSubtitleJump(selectedItem, seconds);
                 return;
             }
 
@@ -39248,7 +39511,8 @@ public partial class MainViewModel :
             {
                 PauseVideoAndFreezePlayhead(vp);
                 vp.SeekToSubtitleStart(seconds);
-                AudioVisualizerCenterOnPositionIfNeeded(selectedItem, seconds);
+                PinPlayheadTo(seconds);
+                PositionWaveformOnSubtitleJump(selectedItem, seconds);
                 FocusEditTextBox();
                 return;
             }
@@ -39258,7 +39522,7 @@ public partial class MainViewModel :
                 SeekVideoPlayer(vp, seconds);
                 PinPlayheadTo(seconds);
                 PlayVideo(vp);
-                AudioVisualizerCenterOnPositionIfNeeded(selectedItem, seconds);
+                PositionWaveformOnSubtitleJump(selectedItem, seconds);
                 FocusEditTextBox();
                 return;
             }
@@ -39266,7 +39530,7 @@ public partial class MainViewModel :
             if (Se.Settings.General.SubtitleDoubleClickAction == SubtitleDoubleClickActionType.GoToSubtitleAndPlayCurrentAndPause.ToString())
             {
                 PlayLineAndPauseAtEnd(vp, selectedItem);
-                AudioVisualizerCenterOnPositionIfNeeded(selectedItem, seconds);
+                PositionWaveformOnSubtitleJump(selectedItem, seconds);
                 return;
             }
 
@@ -39274,8 +39538,9 @@ public partial class MainViewModel :
             {
                 seconds = Math.Max(0, seconds - 1.0);
                 PauseVideoAndFreezePlayhead(vp);
-                vp.Position = seconds;
-                AudioVisualizerCenterOnPositionIfNeeded(selectedItem, seconds);
+                SeekVideoPlayer(vp, seconds);
+                PinPlayheadTo(seconds);
+                PositionWaveformOnSubtitleJump(selectedItem, seconds);
                 return;
             }
 
@@ -39283,8 +39548,9 @@ public partial class MainViewModel :
             {
                 seconds = Math.Max(0, seconds - 0.5);
                 PauseVideoAndFreezePlayhead(vp);
-                vp.Position = seconds;
-                AudioVisualizerCenterOnPositionIfNeeded(selectedItem, seconds);
+                SeekVideoPlayer(vp, seconds);
+                PinPlayheadTo(seconds);
+                PositionWaveformOnSubtitleJump(selectedItem, seconds);
                 return;
             }
 
@@ -39294,15 +39560,29 @@ public partial class MainViewModel :
                 SeekVideoPlayer(vp, seconds);
                 PinPlayheadTo(seconds);
                 PlayVideo(vp);
-                AudioVisualizerCenterOnPositionIfNeeded(selectedItem, seconds);
+                PositionWaveformOnSubtitleJump(selectedItem, seconds);
                 return;
             }
 
             // SubtitleDoubleClickActionType.GoToSubtitleAndPause
             PauseVideoAndFreezePlayhead(vp);
             vp.SeekToSubtitleStart(seconds);
-            AudioVisualizerCenterOnPositionIfNeeded(selectedItem, seconds);
+            PinPlayheadTo(seconds);
+            PositionWaveformOnSubtitleJump(selectedItem, seconds);
         }
+    }
+
+    private void PositionWaveformOnSubtitleJump(SubtitleLineViewModel line, double seconds, WaveformJumpSource source = WaveformJumpSource.DoubleClick)
+    {
+        var mode = Se.Settings.Waveform.JumpPosition;
+        AudioVisualizer?.PositionOnSubtitleJump(line, seconds, mode, source);
+        if (mode != WaveformJumpPosition.KeepIfVisible && AudioVisualizer?.WavePeaks != null)
+        {
+            // The paused cursor timer should center on the next movement, not undo this jump.
+            _pausedCenterLastSeconds = seconds;
+        }
+
+        _updateAudioVisualizer = true;
     }
 
     private void AudioVisualizerCenterOnPositionIfNeeded(SubtitleLineViewModel selectedItem, double seconds)
@@ -39654,9 +39934,23 @@ public partial class MainViewModel :
         }
     }
 
+    /// <summary>
+    /// "Split at video and text box position" only makes sense with the video inside the selected
+    /// line. Shared by the text box context menu and the split button's menu.
+    /// </summary>
+    internal void UpdateTextBoxSplitAtVideoPositionVisible()
+    {
+        var s = SelectedSubtitle;
+        var vp = GetVideoPlayerControl();
+        IsTextBoxSplitAtCursorAndVideoPositionVisible =
+            vp != null && !string.IsNullOrEmpty(_videoFileName) && s != null &&
+            s.StartTime.TotalSeconds < vp.Position &&
+            vp.Position < s.EndTime.TotalSeconds;
+    }
+
     internal void TextBoxContextOpening(object? sender, EventArgs e)
     {
-        IsTextBoxSplitAtCursorAndVideoPositionVisible = false;
+        UpdateTextBoxSplitAtVideoPositionVisible();
 
         // "Google it" searches the selection, so it only makes sense with one - and it was
         // shortcut-only (with no default gesture), which made it look removed since SE4.
@@ -39665,17 +39959,6 @@ public partial class MainViewModel :
         // macOS "Look up" (#14277). Must run before the spell check block below, which clears
         // "_lastTextEditorPointerArgs" - that is what tells us which word was right-clicked.
         UpdateTextBoxLookUp();
-
-        var s = SelectedSubtitle;
-        var vp = GetVideoPlayerControl();
-        if (vp != null && !string.IsNullOrEmpty(_videoFileName) && s != null)
-        {
-            if (s.StartTime.TotalSeconds < vp.Position &&
-                vp.Position < s.EndTime.TotalSeconds)
-            {
-                IsTextBoxSplitAtCursorAndVideoPositionVisible = true;
-            }
-        }
 
         // Clear previous spell check menu items (identified by their Tag)
         if (sender is MenuFlyout flyout)
@@ -40103,7 +40386,7 @@ public partial class MainViewModel :
 
         // Size tags ({\fs30}) are measured against the line's style for the pixel-width check
         // (#17444); the header is read on demand as styles edits replace it.
-        SubtitleLineViewModel.AssaHeaderProvider = skip ? () => _subtitle?.Header : null;
+        SubtitleLineViewModel.AssaHeaderProvider = skip ? GetAssaHeader : null;
 
         if (SubtitleLineViewModel.SkipEmptyLinesInLineCount == skip)
         {

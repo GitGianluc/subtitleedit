@@ -34,14 +34,17 @@ using Nikse.SubtitleEdit.Features.SpellCheck;
 using Nikse.SubtitleEdit.Features.Video.BurnIn;
 using Nikse.SubtitleEdit.Logic;
 using Nikse.SubtitleEdit.Logic.Config;
+using Nikse.SubtitleEdit.Logic.Download;
 using Nikse.SubtitleEdit.Logic.Media;
 using Nikse.SubtitleEdit.Logic.VideoPlayers.LibMpvDynamic;
+using Nikse.SubtitleEdit.UiLogic;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Collections.ObjectModel;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading.Tasks;
 using DownloadFfmpegViewModel = Nikse.SubtitleEdit.Features.Shared.DownloadFfmpegViewModel;
@@ -123,6 +126,7 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private bool _titleBarFullFileName;
     [ObservableProperty] private bool _showRecentFiles;
     [ObservableProperty] private bool _openLastFileOnStart;
+    [ObservableProperty] private bool _rememberFindHistory;
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsMsMode))]
     [NotifyPropertyChangedFor(nameof(MinGapLabel))]
@@ -313,6 +317,10 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private bool _textBoxButtonShowAutoBreak;
     [ObservableProperty] private bool _textBoxButtonShowUnbreak;
     [ObservableProperty] private bool _textBoxButtonShowItalic;
+    [ObservableProperty] private bool _textBoxButtonShowBold;
+    [ObservableProperty] private bool _textBoxButtonShowAlignment;
+    [ObservableProperty] private bool _textBoxButtonShowUnderline;
+    [ObservableProperty] private bool _textBoxButtonShowSplit;
     [ObservableProperty] private bool _textBoxButtonShowColor;
     [ObservableProperty] private bool _textBoxButtonShowRemoveFormatting;
     [ObservableProperty] private bool _textBoxButtonShowAiAssistant;
@@ -374,11 +382,14 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private bool _waveformShowOriginalSubtitle;
     [ObservableProperty] private bool _waveformShowTimelineTracks;
     [ObservableProperty] private bool _waveformTimelineShowThumbnails;
+    [ObservableProperty] private int _waveformTimelineThumbnailHeight;
 
     [ObservableProperty] private bool _waveformFocusTextboxAfterInsertNew;
     [ObservableProperty] private string _waveformSpaceInfo;
     [ObservableProperty] private string _libMpvPath;
     [ObservableProperty] private string _libMpvStatus;
+    [ObservableProperty] private string _libMpvButtonText = Se.Language.General.Download;
+    private int _libMpvStatusRequest;
     [ObservableProperty] private string _libVlcStatus;
     [ObservableProperty] private bool _isLibMpvDownloadVisible;
     [ObservableProperty] private bool _isLibVlcDownloadVisible;
@@ -432,6 +443,7 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private string _selectedWaveformSingleClickActionType;
 
     [ObservableProperty] private ObservableCollection<string> _waveformDoubleClickActionTypes;
+    [ObservableProperty] private int _waveformJumpPositionIndex;
     [ObservableProperty] private string _selectedWaveformDoubleClickActionType;
 
     [ObservableProperty] private ObservableCollection<string> _waveformMouseWheelVideoPositionSteps;
@@ -984,6 +996,7 @@ public partial class SettingsViewModel : ObservableObject
         TitleBarFullFileName = general.TitleBarFullFileName;
         ShowRecentFiles = Se.Settings.File.ShowRecentFiles;
         OpenLastFileOnStart = Se.Settings.File.OpenLastFileOnStart;
+        RememberFindHistory = Se.Settings.Tools.RememberFindHistory;
         AutoSave = general.AutoSave;
         CheckSubtitleFileChangedOutside = general.CheckSubtitleFileChangedOutside;
         ConfirmOverwriteSubtitleFileChangedOutside = general.ConfirmOverwriteSubtitleFileChangedOutside;
@@ -1130,6 +1143,10 @@ public partial class SettingsViewModel : ObservableObject
         TextBoxButtonShowAutoBreak = appearance.TextBoxShowButtonAutoBreak;
         TextBoxButtonShowUnbreak = appearance.TextBoxShowButtonUnbreak;
         TextBoxButtonShowItalic = appearance.TextBoxShowButtonItalic;
+        TextBoxButtonShowBold = appearance.TextBoxShowButtonBold;
+        TextBoxButtonShowAlignment = appearance.TextBoxShowButtonAlignment;
+        TextBoxButtonShowUnderline = appearance.TextBoxShowButtonUnderline;
+        TextBoxButtonShowSplit = appearance.TextBoxShowButtonSplit;
         TextBoxButtonShowColor = appearance.TextBoxShowButtonColor;
         TextBoxButtonShowRemoveFormatting = appearance.TextBoxShowButtonRemoveFormatting;
         TextBoxButtonShowAiAssistant = appearance.TextBoxShowButtonAiAssistant;
@@ -1179,6 +1196,7 @@ public partial class SettingsViewModel : ObservableObject
         WaveformShowOriginalSubtitle = Se.Settings.Waveform.ShowOriginalSubtitle;
         WaveformShowTimelineTracks = Se.Settings.Waveform.ShowTimelineTracks;
         WaveformTimelineShowThumbnails = Se.Settings.Waveform.TimelineShowThumbnails;
+        WaveformTimelineThumbnailHeight = Se.Settings.Waveform.TimelineThumbnailHeight;
 
         SelectedWaveformDrawStyle = InitWaveform.GetWaveformDrawStyleName(
             InitWaveform.GetWaveformDrawStyle(Se.Settings.Waveform.WaveformDrawStyle));
@@ -1238,6 +1256,7 @@ public partial class SettingsViewModel : ObservableObject
         WaveformSetVideoPositionOnMoveStartEnd = Se.Settings.Waveform.SetVideoPositionOnMoveStartEnd;
 
         SelectedWaveformSingleClickActionType = MapWaveformSingleClickToTranslation(Se.Settings.Waveform.SingleClickAction);
+        WaveformJumpPositionIndex = (int)Se.Settings.Waveform.JumpPosition;
         SelectedWaveformDoubleClickActionType = MapWaveformDoubleClickToTranslation(Se.Settings.Waveform.DoubleClickAction);
 
         SelectedWaveformExtractAudioFormat = ExtractAudioFormatToLabel(Se.Settings.Waveform.ExtractAudioFormat);
@@ -1888,6 +1907,10 @@ public partial class SettingsViewModel : ObservableObject
 
     private void SaveSettings()
     {
+        // The profiles below are rebuilt from _profilesForEdit, so make sure the selected
+        // profile holds the rule values that are about to become the active ones.
+        RuleValueChanged();
+
         var general = Se.Settings.General;
         var appearance = Se.Settings.Appearance;
         var video = Se.Settings.Video;
@@ -1939,6 +1962,7 @@ public partial class SettingsViewModel : ObservableObject
         }
 
         Se.Settings.File.OpenLastFileOnStart = OpenLastFileOnStart;
+        Se.Settings.Tools.RememberFindHistory = RememberFindHistory;
         general.AutoSave = AutoSave;
         general.CheckSubtitleFileChangedOutside = CheckSubtitleFileChangedOutside;
         general.ConfirmOverwriteSubtitleFileChangedOutside = ConfirmOverwriteSubtitleFileChangedOutside;
@@ -2060,6 +2084,10 @@ public partial class SettingsViewModel : ObservableObject
         appearance.TextBoxShowButtonAutoBreak = TextBoxButtonShowAutoBreak;
         appearance.TextBoxShowButtonUnbreak = TextBoxButtonShowUnbreak;
         appearance.TextBoxShowButtonItalic = TextBoxButtonShowItalic;
+        appearance.TextBoxShowButtonBold = TextBoxButtonShowBold;
+        appearance.TextBoxShowButtonAlignment = TextBoxButtonShowAlignment;
+        appearance.TextBoxShowButtonUnderline = TextBoxButtonShowUnderline;
+        appearance.TextBoxShowButtonSplit = TextBoxButtonShowSplit;
         appearance.TextBoxShowButtonColor = TextBoxButtonShowColor;
         appearance.TextBoxShowButtonRemoveFormatting = TextBoxButtonShowRemoveFormatting;
         appearance.TextBoxShowButtonAiAssistant = TextBoxButtonShowAiAssistant;
@@ -2127,6 +2155,7 @@ public partial class SettingsViewModel : ObservableObject
         Se.Settings.Waveform.ShowOriginalSubtitle = WaveformShowOriginalSubtitle;
         Se.Settings.Waveform.ShowTimelineTracks = WaveformShowTimelineTracks;
         Se.Settings.Waveform.TimelineShowThumbnails = WaveformTimelineShowThumbnails;
+        Se.Settings.Waveform.TimelineThumbnailHeight = WaveformTimelineThumbnailHeight;
         Se.Settings.Waveform.ToolbarItems = _waveformToolbarItems;
 
         Se.Settings.Waveform.WaveformTextFontSize = WaveformTextFontSize;
@@ -2168,6 +2197,7 @@ public partial class SettingsViewModel : ObservableObject
         Se.Settings.Waveform.SetVideoPositionOnMoveStartEnd = WaveformSetVideoPositionOnMoveStartEnd;
 
         Se.Settings.Waveform.SingleClickAction = MapWaveformSingleClickFromTranslation(SelectedWaveformSingleClickActionType);
+        Se.Settings.Waveform.JumpPosition = (WaveformJumpPosition)WaveformJumpPositionIndex;
         Se.Settings.Waveform.DoubleClickAction = MapWaveformDoubleClickFromTranslation(SelectedWaveformDoubleClickActionType);
 
         Se.Settings.Waveform.ExtractAudioFormat = ExtractAudioLabelToFormat(SelectedWaveformExtractAudioFormat);
@@ -2385,29 +2415,64 @@ public partial class SettingsViewModel : ObservableObject
 
     private void SetLibMpvStatus()
     {
-        if (!string.IsNullOrEmpty(LibMpvPath) && File.Exists(LibMpvPath))
+        var request = ++_libMpvStatusRequest;
+        LibMpvButtonText = Se.Language.General.Download;
+        var path = ResolveLibMpvPath(DownloadLibMpvViewModel.GetLibMpvFileName(), LibMpvPath,
+            Path.Combine(AppContext.BaseDirectory, "libmpv-2.dll"));
+
+        if (path == null)
         {
-            LibMpvStatus = Se.Language.General.Installed;
+            LibMpvStatus = Se.Language.General.NotInstalled;
             return;
         }
 
-        // Stale or empty path - fall back to checking known local locations
-        var localCandidates = new[]
+        LibMpvPath = path;
+        LibMpvStatus = Se.Language.General.Installed;
+        if (!OperatingSystem.IsWindows())
         {
-            DownloadLibMpvViewModel.GetLibMpvFileName(),
-            Path.Combine(AppContext.BaseDirectory, "libmpv-2.dll"),
-        };
-        foreach (var candidate in localCandidates)
-        {
-            if (File.Exists(candidate))
-            {
-                LibMpvPath = candidate;
-                LibMpvStatus = Se.Language.General.Installed;
-                return;
-            }
+            return;
         }
 
-        LibMpvStatus = Se.Language.General.NotInstalled;
+        if (File.Exists(DownloadLibMpvViewModel.GetFallbackLibMpvFileName(false)))
+        {
+            LibMpvStatus = Se.Language.General.RequiresRestart;
+            return;
+        }
+
+        _ = CheckLibMpvUpdateAsync(path, request);
+    }
+
+    internal static string? ResolveLibMpvPath(string dataPath, string savedPath, string bundledPath)
+    {
+        // The player tries the data folder first. The saved path can still point at
+        // the bundled DLL after downloading an update and cancelling Settings.
+        return new[] { dataPath, savedPath, bundledPath }.FirstOrDefault(File.Exists);
+    }
+
+    private async Task CheckLibMpvUpdateAsync(string path, int request)
+    {
+        try
+        {
+            var hash = await Sha256Util.ComputeSha256Async(path);
+            if (request == _libMpvStatusRequest)
+            {
+                SetInstalledLibMpvStatus(hash, RuntimeInformation.ProcessArchitecture);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // An unreadable DLL isn't evidence of an available update.
+        }
+    }
+
+    internal void SetInstalledLibMpvStatus(string? hash, Architecture architecture)
+    {
+        var key = architecture == Architecture.Arm64
+            ? DownloadHashManager.LibMpv.DllWindowsArm64
+            : DownloadHashManager.LibMpv.DllWindowsX64;
+        var updateAvailable = DownloadHashManager.GetStatus(key, hash) == DownloadHashManager.UpdateStatus.UpdateAvailable;
+        LibMpvStatus = updateAvailable ? Se.Language.General.UpdateAvailable : Se.Language.General.Installed;
+        LibMpvButtonText = updateAvailable ? Se.Language.General.Update : Se.Language.General.Download;
     }
 
     private void SetLibVlcStatus()
@@ -3162,12 +3227,11 @@ public partial class SettingsViewModel : ObservableObject
     private async Task DownloadLibMpv()
     {
         var result = await _windowService.ShowDialogAsync<DownloadLibMpvWindow, DownloadLibMpvViewModel>(Window!);
-        if (string.IsNullOrEmpty(result.LibMpvFileName))
+        if (!string.IsNullOrEmpty(result.LibMpvFileName))
         {
-            return;
+            LibMpvPath = result.LibMpvFileName;
         }
 
-        LibMpvPath = result.LibMpvFileName;
         SetLibMpvStatus();
     }
 
@@ -3632,6 +3696,18 @@ public partial class SettingsViewModel : ObservableObject
         {
             _skipRuleValueChanged = false;
         }
+    }
+
+    internal void NumericRuleValueChanged()
+    {
+        if (_skipRuleValueChanged)
+        {
+            return;
+        }
+
+        // NumericUpDown raises ValueChanged before its two-way binding writes the new value
+        // back to this view model, so copying right away would store the previous value.
+        Dispatcher.UIThread.Post(RuleValueChanged);
     }
 
     internal void RuleValueChanged()

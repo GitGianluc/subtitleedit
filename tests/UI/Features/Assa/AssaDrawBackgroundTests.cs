@@ -67,8 +67,7 @@ public class AssaDrawBackgroundTests
         }
         finally
         {
-            window.Close();
-            File.Delete(png);
+            window.CloseAfterTest(() => File.Delete(png));
         }
     }
 
@@ -85,8 +84,7 @@ public class AssaDrawBackgroundTests
         }
         finally
         {
-            window.Close();
-            File.Delete(fileName);
+            window.CloseAfterTest(() => File.Delete(fileName));
         }
     }
 
@@ -108,15 +106,17 @@ public class AssaDrawBackgroundTests
         }
         finally
         {
-            window.Close();
-            Se.Settings.Assa.DrawBackgroundOpacity = oldOpacity;
-            Se.Settings.Assa.DrawBackgroundStretch = oldStretch;
+            window.CloseAfterTest(() =>
+            {
+                Se.Settings.Assa.DrawBackgroundOpacity = oldOpacity;
+                Se.Settings.Assa.DrawBackgroundStretch = oldStretch;
+            });
         }
     }
 
     private sealed class PickFileHelper(string fileName) : StubFileHelper
     {
-        public override Task<string> PickOpenFile(Visual sender, string title, string extensionTitle, string extension, string extensionTitle2 = "", string extension2 = "", string? suggestedStartFolder = null)
+        public override Task<string> PickOpenFile(Visual sender, string title, string extensionTitle, string extension, string extensionTitle2 = "", string extension2 = "", string? suggestedStartFolder = null, string? folderKey = null)
             => Task.FromResult(fileName);
     }
 
@@ -153,8 +153,7 @@ public class AssaDrawBackgroundTests
         }
         finally
         {
-            window.Close();
-            File.Delete(png);
+            window.CloseAfterTest(() => File.Delete(png));
         }
     }
 
@@ -192,9 +191,11 @@ public class AssaDrawBackgroundTests
         }
         finally
         {
-            window.Close();
-            File.Delete(png);
-            File.Delete(notAVideo);
+            window.CloseAfterTest(() =>
+            {
+                File.Delete(png);
+                File.Delete(notAVideo);
+            });
         }
     }
 }

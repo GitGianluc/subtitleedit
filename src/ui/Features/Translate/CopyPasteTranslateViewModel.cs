@@ -5,14 +5,21 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Nikse.SubtitleEdit.UiLogic.Translate;
 using Nikse.SubtitleEdit.Features.Main;
+using Nikse.SubtitleEdit.Features.Shared;
 using Nikse.SubtitleEdit.Logic;
 using Nikse.SubtitleEdit.Logic.Config;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Linq;
 using System.Threading.Tasks;
 
 namespace Nikse.SubtitleEdit.Features.Translate;
+
+public sealed record CopyPasteProvider(string Name, string? Url, int? CharacterLimit = null)
+{
+    public override string ToString() => Url == null ? Se.Language.General.Custom : Name;
+}
 
 public partial class CopyPasteTranslateViewModel : ObservableObject
 {
@@ -20,6 +27,49 @@ public partial class CopyPasteTranslateViewModel : ObservableObject
     [ObservableProperty] private SubtitleLineViewModel? _selectedSubtitle;
     [ObservableProperty] private int? _maxBlockSize;
     [ObservableProperty] private string _lineSeparator;
+
+    // Signed-out web limits, independent of the providers' API request limits.
+    public ObservableCollection<CopyPasteProvider> Providers { get; } = new()
+    {
+        new("DeepL", "https://www.deepl.com/translator", 1500),
+        new("Google Translate", "https://translate.google.com/", 5000),
+        new("Microsoft Bing", "https://www.bing.com/translator", 1000),
+        new("Naver Papago", "https://papago.naver.com/", 3000),
+        new("Yandex Translate", "https://translate.yandex.com/", 10_000),
+        new("Baidu Translate", "https://fanyi.baidu.com/", 1000),
+        new("Custom", null),
+    };
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(OpenWebsiteCommand))]
+    private CopyPasteProvider _selectedProvider;
+
+    private int SuggestedBlockSize => SelectedProvider?.CharacterLimit - 50 ?? SeAutoTranslate.DefaultCopyPasteMaxBlockSize;
+
+    // The size to remember when a retry, not the user, made the blocks smaller.
+    private int? _blockSizeBeforeRetry;
+
+    partial void OnMaxBlockSizeChanged(int? value) => _blockSizeBeforeRetry = null;
+
+    partial void OnSelectedProviderChanged(CopyPasteProvider value)
+    {
+        if (value?.CharacterLimit != null)
+        {
+            // Leave room for differences in how sites count line endings.
+            MaxBlockSize = SuggestedBlockSize;
+        }
+    }
+
+    private bool CanOpenWebsite() => SelectedProvider?.Url != null;
+
+    [RelayCommand(CanExecute = nameof(CanOpenWebsite))]
+    private void OpenWebsite()
+    {
+        if (SelectedProvider?.Url is { } url)
+        {
+            UiUtil.OpenUrl(url);
+        }
+    }
 
     public Window? Window { get; set; }
 
@@ -38,20 +88,21 @@ public partial class CopyPasteTranslateViewModel : ObservableObject
 
         SubtitleGrid = new TableView();
         Subtitles = new ObservableCollection<SubtitleLineViewModel>();
-        MaxBlockSize = Se.Settings.AutoTranslate.CopyPasteMaxBlockSize;
-        LineSeparator = Se.Settings.AutoTranslate.CopyPasteLineSeparator;
+        var settings = Se.Settings.AutoTranslate;
+        // Older settings only have a block size. Keep it even if it differs from the preset.
+        var providerName = settings.CopyPasteProvider ??
+            (settings.CopyPasteMaxBlockSize == SeAutoTranslate.DefaultCopyPasteMaxBlockSize ? "DeepL" : "Custom");
+        _selectedProvider = Providers.FirstOrDefault(p => p.Name == providerName) ?? Providers.First(p => p.Url == null);
+        MaxBlockSize = settings.CopyPasteMaxBlockSize;
+        LineSeparator = settings.CopyPasteLineSeparator ?? SeAutoTranslate.DefaultCopyPasteLineSeparator;
     }
 
-    private void SaveSettings()
+    internal void StorePreferences(SeAutoTranslate settings)
     {
-        if (MaxBlockSize.HasValue)
-        {
-            Se.Settings.AutoTranslate.CopyPasteMaxBlockSize = MaxBlockSize.Value;
-        }
+        settings.CopyPasteProvider = SelectedProvider.Name;
+        settings.CopyPasteMaxBlockSize = _blockSizeBeforeRetry ?? MaxBlockSize ?? SuggestedBlockSize;
 
-        Se.Settings.AutoTranslate.CopyPasteLineSeparator = LineSeparator ?? ".";
-
-        Se.SaveSettings();
+        settings.CopyPasteLineSeparator = LineSeparator ?? SeAutoTranslate.DefaultCopyPasteLineSeparator;
     }
 
     internal void Initialize(List<SubtitleLineViewModel> subtitles)
@@ -101,7 +152,7 @@ public partial class CopyPasteTranslateViewModel : ObservableObject
 
         var translator = new CopyPasteTranslator(paragraphs, LineSeparator);
 
-        var blocks = translator.BuildBlocks(MaxBlockSize ?? 5000, string.Empty, 0);
+        var blocks = translator.BuildBlocks(MaxBlockSize ?? SuggestedBlockSize, string.Empty, 0);
         var previousTranslatedText = string.Empty;
         for (var i = 0; i < blocks.Count; i++)
         {
@@ -114,6 +165,39 @@ public partial class CopyPasteTranslateViewModel : ObservableObject
             if (!result.OkPressed)
             {
                 return;
+            }
+
+            var (received, expected) = translator.GetSegmentCounts(result.TranslatedText, block);
+            if (received != expected)
+            {
+                var language = Se.Language.Translate;
+                var retrySize = block.TargetText.Length > 450 ? 450 : Math.Max(100, block.TargetText.Length / 2);
+                var canSplit = block.Paragraphs.Count > 1 && retrySize < block.TargetText.Length;
+                var choice = await MessageBox.Show(Window, language.TranslateViaCopyPaste,
+                    string.Format(language.BlockCountMismatch, received, expected),
+                    MessageBoxButtons.Cancel, MessageBoxIcon.Warning,
+                    canSplit ? string.Format(language.RetryWithBlockSize, retrySize) : Se.Language.General.Retry,
+                    received > 0 ? language.AlignAnyway : null);
+
+                if (choice == MessageBoxResult.Custom1)
+                {
+                    if (canSplit)
+                    {
+                        var sizeToRemember = _blockSizeBeforeRetry ?? MaxBlockSize ?? SuggestedBlockSize;
+                        MaxBlockSize = retrySize;
+                        _blockSizeBeforeRetry = sizeToRemember;
+                        blocks.RemoveRange(i, blocks.Count - i);
+                        blocks.AddRange(translator.BuildBlocks(retrySize, string.Empty, index - startIndex));
+                    }
+
+                    i--;
+                    continue;
+                }
+
+                if (choice != MessageBoxResult.Custom2)
+                {
+                    return;
+                }
             }
 
             previousTranslatedText = result.TranslatedText;
@@ -157,7 +241,8 @@ public partial class CopyPasteTranslateViewModel : ObservableObject
     [RelayCommand]
     private void Ok()
     {
-        SaveSettings();
+        StorePreferences(Se.Settings.AutoTranslate);
+        Se.SaveSettings();
         OkPressed = true;
         Window?.Close();
     }

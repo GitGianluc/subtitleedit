@@ -4,7 +4,7 @@ using Nikse.SubtitleEdit.Logic.Download;
 namespace UITests.Logic.Download;
 
 /// <summary>
-/// ffmpeg, libmpv and libVLC are pinned URLs: every one of them must have a SHA-256 on record,
+/// ffmpeg, Tesseract, libmpv and libVLC are pinned URLs: every one of them must have a SHA-256 on record,
 /// otherwise <see cref="DownloadHashManager.VerifyDownloadAsync(Stream, string?, string, CancellationToken)"/>
 /// silently skips the check after a URL bump - and that hash must have been recorded for the
 /// current URL, otherwise a stale hash fails every download.
@@ -18,6 +18,8 @@ public class PinnedDownloadHashTests
             yield return [url, FfmpegDownloadService.GetHashKey(url)!];
         }
 
+        yield return [TesseractDownloadService.WindowsUrl, DownloadHashManager.Tesseract.Windows];
+
         foreach (var url in LibMpvDownloadService.AllUrls)
         {
             yield return [url, LibMpvDownloadService.GetHashKey(url)!];
@@ -26,6 +28,23 @@ public class PinnedDownloadHashTests
         foreach (var url in LibVlcDownloadService.AllUrls)
         {
             yield return [url, LibVlcDownloadService.GetHashKey(url)!];
+        }
+    }
+
+    [Fact]
+    public void WindowsPackagesUseTheSameLibMpvReleasesAsSettings()
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root != null && !Directory.Exists(Path.Combine(root.FullName, "src", "ui")))
+        {
+            root = root.Parent;
+        }
+
+        Assert.NotNull(root);
+        var workflow = File.ReadAllText(Path.Combine(root.FullName, ".github", "workflows", "build-ui.yml"));
+        foreach (var url in LibMpvDownloadService.AllUrls)
+        {
+            Assert.Contains(url, workflow);
         }
     }
 

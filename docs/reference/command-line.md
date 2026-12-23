@@ -12,7 +12,7 @@
 - **Auto-translate** via local LLMs (llama.cpp with automatic server start, Ollama, LM Studio — each also as an *advanced* engine that translates in batches with context, a synopsis and a glossary), any OpenAI-compatible API, DeepL, or self-hosted services (LibreTranslate, NLLB).
 - **Image-based output** — Blu-Ray sup, BDN-XML, DOST, FCP (Final Cut Pro + image), D-Cinema interop / SMPTE 2014 (also as a DCP-ready SMPTE MXF track file), images-with-time-code.
 - **Operations pipeline** — offset, fps change, change-speed, renumber, adjust-duration, fix-common-errors, merge/split, balance, redo casing, RTL fixes, multiple-replace, custom-text format, plain text.
-- **Cross-platform** — Windows, Linux, macOS. Only requires the .NET runtime; no display or GUI needed.
+- **Cross-platform** — Windows, Linux, macOS. The released binaries are self-contained, so no .NET installation is needed; no display or GUI either.
 
 ## Installation
 
@@ -274,6 +274,7 @@ An AVI stream header carries no language, so a multi-stream `.avi` names its out
 |---|---|
 | `--track-number:<list>` | Comma-separated track numbers to keep |
 | `--forced-only` | MKV: keep only forced tracks |
+| `--forced-cues:<all\|only\|both>` | Image sources (Blu-ray/HD-DVD sup, VobSub, MKV PGS) to text: which cues to save, by the forced flag on each cue. `all` is the default, `only` writes just the forced cues to `name.forced.srt`, and `both` writes the full file and the forced one from a single OCR run. Ignored for image output |
 | `--teletext-only` | TS: skip DVB-sub OCR (teletext only) |
 | `--teletext-only-page:<n>` | TS: extract only this teletext page |
 
@@ -946,7 +947,7 @@ seconv movie.ass subrip --remove-formatting-rules:all,-RemoveColor       # every
 seconv list-rf-rules                                                     # show rule IDs
 ```
 
-**`all` is narrower than the bare flag.** The bare `--remove-formatting` removes tags wholesale, including ones no named rule covers — positioning (`{\pos(..)}`), fades, karaoke timing, and any other ASSA override. `--remove-formatting-rules:all` is the *union of the six named rules*, so those tags survive it:
+**`all` is narrower than the bare flag.** The bare `--remove-formatting` removes tags wholesale, including ones no named rule covers — positioning (`{\pos(..)}`), fades, karaoke timing, and any other ASSA override. `--remove-formatting-rules:all` is the *union of the seven named rules*, so those tags survive it:
 
 ```bash
 # "{\pos(10,20)}<i>Hi</i>"
@@ -954,7 +955,7 @@ seconv in.ass subrip --remove-formatting                     # -> "Hi"
 seconv in.ass subrip --remove-formatting-rules:all           # -> "{\pos(10,20)}Hi"
 ```
 
-This mirrors the desktop app, where batch convert's *Remove formatting* function has a separate *Remove all formatting* check box above the six per-kind ones.
+This mirrors the desktop app, where batch convert's *Remove formatting* function has a separate *Remove all formatting* check box above the seven per-kind ones.
 
 #### Rule ID ↔ GUI equivalent
 
@@ -964,6 +965,7 @@ This mirrors the desktop app, where batch convert's *Remove formatting* function
 | `RemoveBold` | Remove bold | `<b>`, `{\b0}`, `{\b1}` |
 | `RemoveUnderline` | Remove underline | `<u>`, `{\u0}`, `{\u1}` |
 | `RemoveFontName` | Remove font name | `<font face="..">`, `{\fnArial}` |
+| `RemoveFontSize` | Remove font size | `<font size="..">`, `{\fs24}` |
 | `RemoveAlignment` | Remove alignment | `{\an1}`–`{\an9}`, `{\a1}`–`{\a9}` |
 | `RemoveColor` | Remove color | `<font color="..">`, `{\c&H..&}`, `{\1c&H..&}` |
 

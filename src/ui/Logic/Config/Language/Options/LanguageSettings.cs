@@ -42,6 +42,7 @@ public class LanguageSettings
     public string FileTypeAssociations { get; set; }
     public string FileAssociationsRequireAdmin { get; set; }
     public string FileAssociationsRestricted { get; set; }
+    public string FileAssociationsPendingX { get; set; }
     public string OpenWindowsFileAssociations { get; set; }
     public string TextBoxColorTags { get; set; }
     public string TextBoxLiveSpellCheck { get; set; }
@@ -121,6 +122,7 @@ public class LanguageSettings
     public string TitleBarFullFileName { get; set; }
     public string ShowRecentFiles { get; set; }
     public string OpenLastFileOnStart { get; set; }
+    public string RememberFindHistory { get; set; }
     public string AutoSave { get; set; }
     public string CheckSubtitleFileChangedOutside { get; set; }
     public string ConfirmOverwriteSubtitleFileChangedOutside { get; set; }
@@ -389,11 +391,19 @@ public class LanguageSettings
     public string TextBoxButtonShowAutoBreak { get; set; }
     public string TextBoxButtonShowUnbreak { get; set; }
     public string TextBoxButtonShowItalic { get; set; }
+    public string TextBoxButtonShowBold { get; set; }
+    public string TextBoxButtonShowAlignment { get; set; }
+    public string TextBoxButtonShowUnderline { get; set; }
+    public string TextBoxButtonShowSplit { get; set; }
     public string TextBoxButtonShowColor { get; set; }
     public string TextBoxButtonShowRemoveFormatting { get; set; }
     public string TextBoxButtonShowAiAssistant { get; set; }
     public string TextBoxButtonShowRecordSpeech { get; set; }
     public string WaveformSingleClickAction { get; set; }
+    public string WaveformJumpPosition { get; set; }
+    public string WaveformKeepIfVisible { get; set; }
+    public string WaveformCenterSubtitle { get; set; }
+    public string WaveformNearLeftEdge { get; set; }
     public string WaveformDoubleClickAction { get; set; }
     public string AllSettings { get; set; }
     public string UiScale { get; set; }
@@ -474,6 +484,7 @@ public class LanguageSettings
         FileTypeAssociations = "File type associations";
         FileAssociationsRequireAdmin = "Administrator privileges are required to change file associations.";
         FileAssociationsRestricted = "Security restrictions prevent changes to file associations.";
+        FileAssociationsPendingX = "Choose the default app in Windows Settings for these file types: {0}";
         OpenWindowsFileAssociations = "Open Windows Settings to set file associations manually?";
         TextBoxCenterText = "Center text in subtitle text box";
         TextBoxColorTags = "Color tags (HTML/ASSA) in subtitle text box";
@@ -553,6 +564,7 @@ public class LanguageSettings
         TitleBarFullFileName = "Show full file path in title bar";
         ShowRecentFiles = "Show recent files (for reopen)";
         OpenLastFileOnStart = "Open last recent file on start";
+        RememberFindHistory = "Remember find and replace history";
         AutoSave = "Auto-save (save the open file while editing)";
         CheckSubtitleFileChangedOutside = "Check for subtitle file changed by another program when activating window";
         ConfirmOverwriteSubtitleFileChangedOutside = "Ask before overwriting subtitle file changed by another program";
@@ -820,11 +832,19 @@ public class LanguageSettings
         TextBoxButtonShowAutoBreak = "Text box: show auto-break button";
         TextBoxButtonShowUnbreak = "Text box: show unbreak button";
         TextBoxButtonShowItalic = "Text box: show italic button";
+        TextBoxButtonShowBold = "Text box: show bold button";
+        TextBoxButtonShowAlignment = "Text box: show alignment button";
+        TextBoxButtonShowUnderline = "Text box: show underline button";
+        TextBoxButtonShowSplit = "Text box: show split button";
         TextBoxButtonShowColor = "Text box: show color button";
         TextBoxButtonShowRemoveFormatting = "Text box: show remove formatting button";
         TextBoxButtonShowAiAssistant = "Text box: show AI assistant button";
         TextBoxButtonShowRecordSpeech = "Text box: show record speech button (microphone to text)";
         WaveformSingleClickAction = "Waveform single-click action";
+        WaveformJumpPosition = "Waveform position when jumping to a subtitle";
+        WaveformKeepIfVisible = "Keep position if visible, otherwise center";
+        WaveformCenterSubtitle = "Always center subtitle";
+        WaveformNearLeftEdge = "Align subtitle start near left edge";
         WaveformDoubleClickAction = "Waveform double-click action (after single-click action)";
         AllSettings = "All settings";
         UiScale = "UI scale (%)";

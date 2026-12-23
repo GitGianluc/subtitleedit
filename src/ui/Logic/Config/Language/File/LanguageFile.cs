@@ -2,6 +2,12 @@
 
 public class LanguageFile
 {
+    public string RegionBoundsError { get; set; } = "Keep the region inside the frame and give it a positive width and height.";
+    public string RegionPercentOnly { get; set; } = "Only regions with percentage origin and extent can be edited.";
+    public string RegionPresetName { get; set; } = "Preset name";
+    public string RegionSavePreset { get; set; } = "Save preset";
+    public string RegionDisplayAlign { get; set; } = "Display alignment";
+    public string RegionTextAlign { get; set; } = "Text alignment";
     public LanguageEbuSaveOptions EbuSaveOptions { get; set; } = new();
     public LanguageImport Import { get; set; } = new();
     public LanguageExport Export { get; set; } = new();
@@ -33,6 +39,8 @@ public class LanguageFile
     public string IgnoreTimeDifferenceMsHint { get; set; }
     public string CompareDifferences { get; set; }
     public string CompareTextDifferences { get; set; }
+    public string CompareOtherDifferences { get; set; }
+    public string CompareOtherDifferencesHint { get; set; }
     public string CompareCurrent { get; set; }
     public string CompareReference { get; set; }
     public string CompareEditable { get; set; }
@@ -128,6 +136,8 @@ public class LanguageFile
         IgnoreTimeDifferenceMsHint = "Start and end times that differ by this many milliseconds or less do not count as different";
         CompareDifferences = "Differences";
         CompareTextDifferences = "Text differences";
+        CompareOtherDifferences = "Other differences";
+        CompareOtherDifferencesHint = "Show lines with matching text but different timing or numbering";
         CompareCurrent = "Current";
         CompareReference = "Reference";
         CompareEditable = "Editable";

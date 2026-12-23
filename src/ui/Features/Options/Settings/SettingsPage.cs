@@ -1,4 +1,4 @@
-﻿using Avalonia;
+using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -550,32 +550,32 @@ public class SettingsPage : UserControl
                 }
             }),
 
-            new SettingsItem(Se.Language.Options.Settings.SingleLineMaxLength, () => MakeNumericUpDownInt(nameof(_vm.SingleLineMaxLength), _vm.RuleValueChanged)),
-            new SettingsItem(Se.Language.Options.Settings.OptimalCharsPerSec, () => MakeNumericUpDown(nameof(_vm.OptimalCharsPerSec), _vm.RuleValueChanged)),
-            new SettingsItem(Se.Language.General.MaxCharsPerSec, () => MakeNumericUpDown(nameof(_vm.MaxCharsPerSec), _vm.RuleValueChanged)),
-            new SettingsItem(Se.Language.Options.Settings.MaxWordsPerMin, () => MakeNumericUpDown(nameof(_vm.MaxWordsPerMin), _vm.RuleValueChanged)),
-            new SettingsItem(Se.Language.Options.Settings.MinDurationMs, () => MakeNumericUpDownInt(nameof(_vm.MinDurationMs), _vm.RuleValueChanged)),
-            new SettingsItem(Se.Language.Options.Settings.MaxDurationMs, () => MakeNumericUpDownInt(nameof(_vm.MaxDurationMs), _vm.RuleValueChanged)),
+            new SettingsItem(Se.Language.Options.Settings.SingleLineMaxLength, () => MakeNumericUpDownInt(nameof(_vm.SingleLineMaxLength), _vm.NumericRuleValueChanged)),
+            new SettingsItem(Se.Language.Options.Settings.OptimalCharsPerSec, () => MakeNumericUpDown(nameof(_vm.OptimalCharsPerSec), _vm.NumericRuleValueChanged)),
+            new SettingsItem(Se.Language.General.MaxCharsPerSec, () => MakeNumericUpDown(nameof(_vm.MaxCharsPerSec), _vm.NumericRuleValueChanged)),
+            new SettingsItem(Se.Language.Options.Settings.MaxWordsPerMin, () => MakeNumericUpDown(nameof(_vm.MaxWordsPerMin), _vm.NumericRuleValueChanged)),
+            new SettingsItem(Se.Language.Options.Settings.MinDurationMs, () => MakeNumericUpDownInt(nameof(_vm.MinDurationMs), _vm.NumericRuleValueChanged)),
+            new SettingsItem(Se.Language.Options.Settings.MaxDurationMs, () => MakeNumericUpDownInt(nameof(_vm.MaxDurationMs), _vm.NumericRuleValueChanged)),
             new SettingsItem(Se.Language.Options.Settings.MinGapMs + " " + Se.Language.Options.Settings.MinGapFrames, _vm, nameof(_vm.MinGapLabel), () => new StackPanel
             {
                 Orientation = Orientation.Horizontal,
                 Spacing = 5,
                 Children =
                 {
-                    MakeNumericUpDownInt(nameof(_vm.MinGapMs), _vm.RuleValueChanged)
+                    MakeNumericUpDownInt(nameof(_vm.MinGapMs), _vm.NumericRuleValueChanged)
                         .WithBindIsVisible(_vm, nameof(_vm.IsMsMode)),
                     UiUtil.MakeButtonBrowse(_vm.CalculateMinGapMsCommand,
                             accessibleName: Se.Language.Options.Settings.MinGapCalculateDotDotDot)
                         .WithBindIsVisible(_vm, nameof(_vm.IsMsMode)),
-                    MakeNumericUpDownInt(nameof(_vm.MinGapFrames), _vm.RuleValueChanged)
+                    MakeNumericUpDownInt(nameof(_vm.MinGapFrames), _vm.NumericRuleValueChanged)
                         .WithBindIsVisible(_vm, nameof(_vm.UseFrameMode)),
                 }
             })
             {
                 EnglishLabel = EnglishLabelLookup.English.Options.Settings.MinGapMs + " " + EnglishLabelLookup.English.Options.Settings.MinGapFrames,
             },
-            new SettingsItem(Se.Language.General.MaxNumberOfLines,() => MakeNumericUpDownInt(nameof(_vm.MaxLines), _vm.RuleValueChanged)),
-            new SettingsItem(Se.Language.Options.Settings.UnbreakSubtitlesShortThan, () => MakeNumericUpDownInt(nameof(_vm.UnbreakLinesShorterThan), _vm.RuleValueChanged)),
+            new SettingsItem(Se.Language.General.MaxNumberOfLines,() => MakeNumericUpDownInt(nameof(_vm.MaxLines), _vm.NumericRuleValueChanged)),
+            new SettingsItem(Se.Language.Options.Settings.UnbreakSubtitlesShortThan, () => MakeNumericUpDownInt(nameof(_vm.UnbreakLinesShorterThan), _vm.NumericRuleValueChanged)),
 
             new SettingsItem(Se.Language.Options.Settings.DialogStyle, () => MakeComboBoxDialogStyle()),
             new SettingsItem(Se.Language.Options.Settings.ContinuationStyle, () => new StackPanel
@@ -612,6 +612,7 @@ public class SettingsPage : UserControl
             MakeCheckboxSetting(Se.Language.Options.Settings.ShowRecentFiles, nameof(_vm.ShowRecentFiles)),
             MakeCheckboxSetting(Se.Language.Options.Settings.OpenLastFileOnStart, nameof(_vm.OpenLastFileOnStart),
                 new Binding(nameof(_vm.ShowRecentFiles)) { Source = _vm }),
+            MakeCheckboxSetting(Se.Language.Options.Settings.RememberFindHistory, nameof(_vm.RememberFindHistory)),
             // (#9382) One row, three values: leave the save encoding alone, or preset it to one of
             // the two UTF-8 variants. A switch plus a second control would be the only mixed row in
             // the window - every other row is either a switch with a button or a named value, and so
@@ -890,7 +891,7 @@ public class SettingsPage : UserControl
                         Spacing = 10,
                         Children =
                         {
-                            MakeDownloadButton(Se.Language.Options.Settings.DownloadMpv, _vm.DownloadLibMpvCommand, nameof(_vm.LibMpvStatus)),
+                            MakeDownloadButton(Se.Language.Options.Settings.DownloadMpv, _vm.DownloadLibMpvCommand, nameof(_vm.LibMpvStatus), nameof(_vm.LibMpvButtonText)),
                             new TextBlock
                             {
                                 DataContext = _vm,
@@ -977,6 +978,8 @@ public class SettingsPage : UserControl
             MakeCheckboxSetting(Se.Language.Waveform.ShowOriginalSubtitle, nameof(_vm.WaveformShowOriginalSubtitle)),
             MakeCheckboxSetting(Se.Language.Waveform.ShowTimelineTracks, nameof(_vm.WaveformShowTimelineTracks)),
             MakeCheckboxSetting(Se.Language.Waveform.TimelineShowThumbnails, nameof(_vm.WaveformTimelineShowThumbnails)),
+            new SettingsItem(Se.Language.Waveform.TimelineThumbnailHeight, () => UiUtil.MakeNumericUpDownInt(
+                SeWaveform.MinThumbnailHeight, SeWaveform.MaxThumbnailHeight, SeWaveform.DefaultThumbnailHeight, 120, _vm, nameof(_vm.WaveformTimelineThumbnailHeight))),
             new SettingsItem(Se.Language.Options.Settings.TimelineTrackFontSize, () => UiUtil.MakeNumericUpDownInt(
                 TimelineTracks.MinFontSize, TimelineTracks.MaxFontSize, TimelineTracks.DefaultFontSize, 120, _vm, nameof(_vm.TimelineTrackFontSize))),
             new SettingsItem(Se.Language.Options.Settings.TimelineTrackBarColor, () => UiUtil.MakeColorPickerButton(_vm, nameof(_vm.TimelineTrackBarColor))),
@@ -998,6 +1001,21 @@ public class SettingsPage : UserControl
                 DataContext = _vm,
                 [!ItemsControl.ItemsSourceProperty] = new Binding(nameof(_vm.WaveformDoubleClickActionTypes)),
                 [!SelectingItemsControl.SelectedItemProperty] = new Binding(nameof(_vm.SelectedWaveformDoubleClickActionType))
+                {
+                    Mode = BindingMode.TwoWay,
+                }
+            }),
+
+            new SettingsItem(Se.Language.Options.Settings.WaveformJumpPosition, () => new ComboBox
+            {
+                DataContext = _vm,
+                ItemsSource = new[]
+                {
+                    Se.Language.Options.Settings.WaveformKeepIfVisible,
+                    Se.Language.Options.Settings.WaveformCenterSubtitle,
+                    Se.Language.Options.Settings.WaveformNearLeftEdge,
+                },
+                [!SelectingItemsControl.SelectedIndexProperty] = new Binding(nameof(_vm.WaveformJumpPositionIndex))
                 {
                     Mode = BindingMode.TwoWay,
                 }
@@ -1295,6 +1313,10 @@ public class SettingsPage : UserControl
             MakeCheckboxSetting(Se.Language.Options.Settings.TextBoxButtonShowAutoBreak, nameof(_vm.TextBoxButtonShowAutoBreak)),
             MakeCheckboxSetting(Se.Language.Options.Settings.TextBoxButtonShowUnbreak, nameof(_vm.TextBoxButtonShowUnbreak)),
             MakeCheckboxSetting(Se.Language.Options.Settings.TextBoxButtonShowItalic, nameof(_vm.TextBoxButtonShowItalic)),
+            MakeCheckboxSetting(Se.Language.Options.Settings.TextBoxButtonShowBold, nameof(_vm.TextBoxButtonShowBold)),
+            MakeCheckboxSetting(Se.Language.Options.Settings.TextBoxButtonShowUnderline, nameof(_vm.TextBoxButtonShowUnderline)),
+            MakeCheckboxSetting(Se.Language.Options.Settings.TextBoxButtonShowAlignment, nameof(_vm.TextBoxButtonShowAlignment)),
+            MakeCheckboxSetting(Se.Language.Options.Settings.TextBoxButtonShowSplit, nameof(_vm.TextBoxButtonShowSplit)),
             MakeCheckboxSetting(Se.Language.Options.Settings.TextBoxButtonShowColor, nameof(_vm.TextBoxButtonShowColor)),
             MakeCheckboxSetting(Se.Language.Options.Settings.TextBoxButtonShowRemoveFormatting, nameof(_vm.TextBoxButtonShowRemoveFormatting)),
             MakeCheckboxSetting(Se.Language.Options.Settings.TextBoxButtonShowAiAssistant, nameof(_vm.TextBoxButtonShowAiAssistant)),
@@ -1549,9 +1571,14 @@ public class SettingsPage : UserControl
     /// ("Not installed", a version) as its description - the caption alone told a screen reader
     /// user nothing about what would be downloaded (#12087).
     /// </summary>
-    private Button MakeDownloadButton(string settingName, IRelayCommand command, string statusProperty)
+    private Button MakeDownloadButton(string settingName, IRelayCommand command, string statusProperty, string? textProperty = null)
     {
         var button = UiUtil.MakeButton(Se.Language.General.Download, command);
+        if (textProperty != null)
+        {
+            button.Bind(Button.ContentProperty, new Binding(textProperty) { Source = _vm });
+        }
+
         AutomationProperties.SetName(button, settingName);
         button.Bind(AutomationProperties.HelpTextProperty, new Binding(statusProperty) { Source = _vm });
         return button;

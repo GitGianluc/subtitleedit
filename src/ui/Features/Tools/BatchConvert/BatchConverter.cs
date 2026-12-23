@@ -35,6 +35,7 @@ using Nikse.SubtitleEdit.Logic.Config;
 using Nikse.SubtitleEdit.Logic.Dictionaries;
 using Nikse.SubtitleEdit.Logic.Media;
 using Nikse.SubtitleEdit.Logic.Plugins;
+using Nikse.SubtitleEdit.UiLogic.Media;
 using Nikse.SubtitleEdit.UiLogic.Ocr;
 using SkiaSharp;
 using System;
@@ -2581,6 +2582,14 @@ public class BatchConverter : IBatchConverter, IFixCallbacks
         }
         else
         {
+            if (_config.FixMarkup != MarkupFixes.None)
+            {
+                foreach (var fix in SubtitleMarkup.GetCorrections(s, _config.FixMarkup))
+                {
+                    s.Paragraphs[fix.Index].Text = fix.Text;
+                }
+            }
+
             s = DeleteLines(s);
             s = ConvertActors(s);
             s = RemoveFormatting(s);
@@ -2917,6 +2926,7 @@ public class BatchConverter : IBatchConverter, IFixCallbacks
         if (s.RemoveUnderline) { types |= RemoveFormattingType.Underline; }
         if (s.RemoveColor) { types |= RemoveFormattingType.Color; }
         if (s.RemoveFontName) { types |= RemoveFormattingType.FontName; }
+        if (s.RemoveFontSize) { types |= RemoveFormattingType.FontSize; }
         if (s.RemoveAlignment) { types |= RemoveFormattingType.Alignment; }
 
         foreach (var p in subtitle.Paragraphs)
@@ -4071,7 +4081,7 @@ public class BatchConverter : IBatchConverter, IFixCallbacks
             RemoveInterjectionsOnlySeparateLine = s.IsRemoveInterjectionsOn && s.IsInterjectionsSeparateLineOn,
             RemoveTextBetweenSquares = s.IsRemoveBracketsOn,
             RemoveTextBetweenBrackets = s.IsRemoveCurlyBracketsOn,
-            RemoveTextBetweenQuestionMarks = false,
+            RemoveTextBetweenQuestionMarks = s.IsRemoveQuestionMarksOn,
             RemoveTextBetweenParentheses = s.IsRemoveParenthesesOn,
             RemoveIfOnlyMusicSymbols = s.IsRemoveOnlyMusicSymbolsOn,
             CustomStart = s.CustomStart,
@@ -4374,21 +4384,46 @@ public class BatchConverter : IBatchConverter, IFixCallbacks
             languagePart += ".forced"; // player convention: "movie.en.forced.srt"
         }
 
-        var outputFileName = Path.Combine(outputFolder, fileName + languagePart + targetExtension);
+        // A template can include non-language metadata such as a transport stream PID.
+        // Keep the entire ending on shortening, without changing overwrite or track
+        // decisions for names which already contain a language.
+        var sourceStem = Path.GetFileNameWithoutExtension(item.FileName);
+        var title = item.OutputFileNameIncludesLanguage && fileName.StartsWith(sourceStem, StringComparison.Ordinal)
+            ? sourceStem
+            : SubtitleFileNameLanguage.Parse(fileName, includeEnglishNames: true).BaseName;
+        var tags = fileName[title.Length..];
+
+        string Candidate(string discriminator)
+        {
+            var suffix = discriminator + languagePart + targetExtension;
+            var name = FileNameLengthHelper.Fit(title, tags + suffix);
+            if (tags.Length > 0 && name != fileName + suffix)
+            {
+                name = FileNameLengthHelper.Fit(title, discriminator + tags + languagePart + targetExtension);
+            }
+
+            return Path.Combine(outputFolder, name);
+        }
+
+        bool HasIndex(string path) => targetExtension == ".sub" && Path.Exists(Path.ChangeExtension(path, ".idx"));
+
+        var outputFileName = Candidate(string.Empty);
+        var shortened = Path.GetFileName(outputFileName) != fileName + languagePart + targetExtension;
         // Later tracks still need both source files, even when overwrite is enabled.
         var isVobSubSource = IsVobSub(item) && !string.IsNullOrEmpty(item.TrackNumber) &&
                              Path.GetFullPath(outputFileName).Equals(Path.GetFullPath(item.FileName), StringComparison.OrdinalIgnoreCase);
         // Replacing a language tag can select another input. Keep explicit no-suffix saves in place.
         var isTranslationInput = (languagePart.Length > 0 || HasMultipleConfiguredTargets) &&
                                  _translationInputs.Contains(Path.GetFullPath(outputFileName));
-        if (!isVobSubSource && !isTranslationInput && !_handedOutOutputFileNames.Contains(outputFileName))
+        if (!isVobSubSource && !isTranslationInput && !_handedOutOutputFileNames.Contains(outputFileName) &&
+            (!shortened || !HasIndex(outputFileName)))
         {
             if (targetExtension != string.Empty && !File.Exists(outputFileName) && Directory.Exists(outputFolder))
             {
                 return TakeOutputFileName(outputFileName);
             }
 
-            if (targetExtension == string.Empty)
+            if (targetExtension == string.Empty && (!shortened || !Path.Exists(outputFileName)))
             {
                 // Directory output (image exports): an existing folder is written into,
                 // a missing one is created by the export handler - either way the plain
@@ -4396,7 +4431,7 @@ public class BatchConverter : IBatchConverter, IFixCallbacks
                 return TakeOutputFileName(outputFileName);
             }
 
-            if (targetExtension != string.Empty && _config.Overwrite && File.Exists(outputFileName))
+            if (targetExtension != string.Empty && !shortened && _config.Overwrite && File.Exists(outputFileName))
             {
                 File.Delete(outputFileName);
                 return TakeOutputFileName(outputFileName);
@@ -4409,8 +4444,8 @@ public class BatchConverter : IBatchConverter, IFixCallbacks
         // number first, seconv style: "video.#3.en.srt".
         if (!string.IsNullOrEmpty(item.TrackNumber) && languagePart.Length > 0)
         {
-            var withTrack = Path.Combine(outputFolder, fileName + ".#" + item.TrackNumber + languagePart + targetExtension);
-            if (!File.Exists(withTrack) && !Directory.Exists(withTrack) && !_handedOutOutputFileNames.Contains(withTrack))
+            var withTrack = Candidate(".#" + item.TrackNumber);
+            if (!Path.Exists(withTrack) && !HasIndex(withTrack) && !_handedOutOutputFileNames.Contains(withTrack))
             {
                 return TakeOutputFileName(withTrack);
             }
@@ -4421,9 +4456,9 @@ public class BatchConverter : IBatchConverter, IFixCallbacks
         var counter = 2;
         do
         {
-            outputFileName = Path.Combine(outputFolder, fileName + $"_{counter}" + languagePart + targetExtension);
+            outputFileName = Candidate($"_{counter}");
             counter++;
-        } while (File.Exists(outputFileName) || Directory.Exists(outputFileName) || _handedOutOutputFileNames.Contains(outputFileName));
+        } while (Path.Exists(outputFileName) || HasIndex(outputFileName) || _handedOutOutputFileNames.Contains(outputFileName));
 
         return TakeOutputFileName(outputFileName);
     }

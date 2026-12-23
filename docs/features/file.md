@@ -80,6 +80,14 @@ Shown while an editable original is open: closes the translation and makes the o
 
 Formats with their own settings (ASSA, EBU STL, PAC, ...) get a **<format> properties...** item here, opening the same dialog as the gear button next to the format combo box.
 
+### Timed Text IMSC 1.1 regions
+
+When converting an SRT, select **Timed Text IMSC 1.1** and open its properties. Choose a **Default region** for subtitles without their own placement. In the **Region** panel, choose the region to edit. The preview shows its bounds in a 16:9 frame. Left and width are percentages of the frame width. Top and height are percentages of the frame height.
+
+Enter a preset name and click **Save preset** to capture the editable regions and default region together. Click **OK** to keep your changes. To reuse a layout in another file, select the preset and click **Apply**. Matching region IDs are updated and missing regions are added. Regions using pixel coordinates are left untouched.
+
+![IMSC 1.1 properties with a sample Letterbox preset](../screenshots/imsc-region-properties.png)
+
 ## Reload When Changed Outside Subtitle Edit
 
 When the open subtitle file is changed by another program - another editor, a script, a sync tool - Subtitle Edit notices it when you switch back to its main window:
@@ -233,6 +241,20 @@ Export subtitles as images. The Export submenu lists: Blu-ray (sup), BDN/xml, BD
 The **IMSC 1.1 image profile** export writes the TTML file plus one PNG per subtitle next to it, named after the TTML file (`movie.ttml`, `movie_0001.png`, `movie_0002.png`, ...). Each subtitle is a `div` whose `smpte:backgroundImage` names its PNG, with media timebase, percentage-positioned regions, and `itts:forcedDisplay` on forced subtitles. The PNGs are separate files because the image profile does not allow embedded images. Keep them together with the TTML file when you deliver it.
 
 **Characters missing from the font.** If the chosen font has no glyph for a character, such as the music note ♪ in Times New Roman or Open Sans, that character is drawn with another installed font that has it, as text boxes on screen do. The rest of the line keeps the chosen font. This also works inside right-to-left lines, for example Arabic or Hebrew with a font that only covers Latin text.
+
+#### D-Cinema SMPTE 2014/PNG
+
+Choose **D-Cinema SMPTE properties** beside the profile selector to review the movie title, annotation, reel number, language, start time and fades. These values come from the current D-Cinema properties. Changes here apply only while this export window is open. Fade times are in frames at the selected export rate.
+
+![D-Cinema SMPTE properties beside the profile selector in the image export window](../screenshots/smpte-export.png)
+
+Leave **LoadFont** off unless your delivery requires it. For a PNG folder, turn on **Include LoadFont reference in XML** and enter the font ID and URI. The exporter writes the reference to `index.xml`. Supply the corresponding font separately if required.
+
+![PNG folder export with the LoadFont reference enabled](../screenshots/smpte-png.png)
+
+For **D-Cinema SMPTE 2014/png (MXF)**, choose the TrueType or OpenType font file to embed under the same UUID. The font selected in the image export window still controls how the PNGs look.
+
+![MXF export with a font selected for embedding](../screenshots/smpte-mxf.png)
 
 #### Text effects
 
