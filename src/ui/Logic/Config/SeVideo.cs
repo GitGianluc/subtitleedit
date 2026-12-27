@@ -7,6 +7,9 @@ using System.Text.Json.Serialization;
 
 namespace Nikse.SubtitleEdit.Logic.Config;
 
+public enum ActorNamePosition { Off, Above, Before }
+public enum ActorColorMode { Off, Name, Text, Both }
+
 public class SeVideo
 {
     public SeVideoBurnIn BurnIn { get; set; }
@@ -14,6 +17,7 @@ public class SeVideo
     public SeVideoTextToSpeech TextToSpeech { get; set; }
     public SeVideoOcr VideoOcr { get; set; }
     public SeVideoBackgroundMusic BackgroundMusic { get; set; }
+    public SeVideoRemoveSwearWords RemoveSwearWords { get; set; }
     public string VideoPlayer { get; set; }
     public bool MacOsMetalMigrationApplied { get; set; }
     public double Volume { get; set; }
@@ -108,6 +112,9 @@ public class SeVideo
     /// where the alignment put it and only decides where the shorter lines sit within it.
     /// </summary>
     public string MpvPreviewJustify { get; set; }
+    public ActorNamePosition PreviewActorName { get; set; }
+    public int PreviewActorNameSize { get; set; } = 75;
+    public ActorColorMode PreviewActorColors { get; set; }
 
     /// <summary>
     /// mpv's "deinterlace" option for the video player: "no", "auto" or "yes" (#15827). "auto"
@@ -189,6 +196,7 @@ public class SeVideo
         TextToSpeech = new();
         VideoOcr = new();
         BackgroundMusic = new();
+        RemoveSwearWords = new();
         VideoPlayer = OperatingSystem.IsMacOS() ? VideoPlayerName.MpvMetal
             : OperatingSystem.IsWindows() ? VideoPlayerName.MpvWid
             : VideoPlayerName.MpvOpenGl;

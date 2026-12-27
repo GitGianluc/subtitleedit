@@ -29,6 +29,7 @@ using System.Collections.ObjectModel;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -40,6 +41,7 @@ public partial class AutoTranslateViewModel : ObservableObject
 {
     [ObservableProperty] private ObservableCollection<TranslateRow> _rows;
     public Window? Window { get; set; }
+    internal bool ForDubbing { get; set; }
     public bool OkPressed { get; set; }
 
     [ObservableProperty] private ObservableCollection<IAutoTranslator> _autoTranslators;
@@ -172,6 +174,7 @@ public partial class AutoTranslateViewModel : ObservableObject
             new GoogleTranslateV2(),
             new MicrosoftTranslator(),
             new DeepLTranslate(),
+            new LlamaCppAdvancedTranslate(),
             new LibreTranslate(),
             new MyMemoryApi(),
             new ChatGptTranslate(),
@@ -183,7 +186,6 @@ public partial class AutoTranslateViewModel : ObservableObject
             new OllamaTranslate(),
             new OllamaAdvancedTranslate(),
             new LlamaCppTranslate(),
-            new LlamaCppAdvancedTranslate(),
             new AnthropicTranslate(),
             new GroqTranslate(),
             new OpenRouterTranslate(),
@@ -822,7 +824,8 @@ public partial class AutoTranslateViewModel : ObservableObject
         var source = HtmlUtil.RemoveHtmlTags(row.Text, true);
         var translation = HtmlUtil.RemoveHtmlTags(row.TranslatedText, true);
         return (source == translation || Words(source).SequenceEqual(Words(translation))) &&
-               source.EnumerateRunes().Any(Rune.IsLetter) &&
+               WebUtility.HtmlDecode(source).EnumerateRunes().Any(Rune.IsLetter) &&
+               StrippedLine.Strip(row.Text).Text.Length > 0 &&
                !MergeAndSplitHelper.IsKeptUntranslated(row.Text);
 
         static string[] Words(string text) => text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
@@ -903,8 +906,24 @@ public partial class AutoTranslateViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void Ok()
+    private async Task Ok()
     {
+        if (ForDubbing && Window != null && HasUsableTranslation)
+        {
+            var missing = Rows.FirstOrDefault(r => !string.IsNullOrWhiteSpace(r.Text) && string.IsNullOrWhiteSpace(r.TranslatedText));
+            if (missing != null)
+            {
+                var language = Se.Language.Video.TranslateSpeech;
+                var answer = await MessageBox.Show(Window, language.Title, language.DubUntranslatedLinesQuestion,
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+                if (answer != MessageBoxResult.Yes)
+                {
+                    SelectAndScrollToRow(Rows.IndexOf(missing));
+                    return;
+                }
+            }
+        }
+
         OkPressed = true;
         Window?.Close();
     }
@@ -1942,7 +1961,7 @@ public partial class AutoTranslateViewModel : ObservableObject
 
                 if (_autoStart && !_abort && !_translationFailed && HasTranslatedSomething && !HasDictionaryMatches)
                 {
-                    Ok();
+                    OkCommand.Execute(null);
                 }
             });
         }
@@ -3476,7 +3495,7 @@ public partial class AutoTranslateViewModel : ObservableObject
         {
             case DefaultButtonAction.Ok:
                 e.Handled = true;
-                Ok();
+                OkCommand.Execute(null);
                 break;
             case DefaultButtonAction.Translate:
                 e.Handled = true;

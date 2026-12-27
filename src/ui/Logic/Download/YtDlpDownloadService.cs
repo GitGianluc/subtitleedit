@@ -9,6 +9,7 @@ using System.Linq;
 using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -357,14 +358,7 @@ public class YtDlpDownloadService : IYtDlpDownloadService
 
         using var process = new Process
         {
-            StartInfo = new ProcessStartInfo
-            {
-                FileName = GetFullFileName(),
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-            },
+            StartInfo = CreateDownloadStartInfo(GetFullFileName()),
             EnableRaisingEvents = true,
         };
         foreach (var a in args) process.StartInfo.ArgumentList.Add(a);
@@ -476,14 +470,7 @@ public class YtDlpDownloadService : IYtDlpDownloadService
 
         using var process = new Process
         {
-            StartInfo = new ProcessStartInfo
-            {
-                FileName = GetFullFileName(),
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-            },
+            StartInfo = CreateDownloadStartInfo(GetFullFileName()),
         };
         foreach (var a in args) process.StartInfo.ArgumentList.Add(a);
 
@@ -515,31 +502,46 @@ public class YtDlpDownloadService : IYtDlpDownloadService
         }
     }
 
+    internal static ProcessStartInfo CreateDownloadStartInfo(string executable)
+    {
+        return new ProcessStartInfo(executable)
+        {
+            // Force UTF-8 at both ends so yt-dlp doesn't discard characters on a legacy code page.
+            ArgumentList = { "--encoding", "utf-8" },
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+    }
+
     // The title fetch is a live network round-trip to the video site; cap it so
     // a stalled extractor can't leave the save-as flow stuck behind a spinner.
     private static readonly TimeSpan TitleFetchTimeout = TimeSpan.FromSeconds(15);
 
+    internal static ProcessStartInfo CreateTitleStartInfo(string executable)
+    {
+        var info = CreateDownloadStartInfo(executable);
+        // --print implies --simulate/--quiet, so nothing is downloaded.
+        info.ArgumentList.Add("--no-playlist");
+        info.ArgumentList.Add("--no-warnings");
+        info.ArgumentList.Add("--print");
+        info.ArgumentList.Add("title");
+        return info;
+    }
+
     public async Task<string?> GetVideoTitleAsync(string url, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (!File.Exists(GetFullFileName()))
+        var executable = GetFullFileName();
+        if (!File.Exists(executable))
         {
             return null;
         }
 
-        using var process = new Process
-        {
-            StartInfo = new ProcessStartInfo
-            {
-                FileName = GetFullFileName(),
-                // --print implies --simulate/--quiet, so nothing is downloaded.
-                ArgumentList = { "--no-playlist", "--no-warnings", "--print", "title" },
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-            },
-        };
+        using var process = new Process { StartInfo = CreateTitleStartInfo(executable) };
         foreach (var a in GetCookiesArguments()) process.StartInfo.ArgumentList.Add(a);
         process.StartInfo.ArgumentList.Add(url);
 

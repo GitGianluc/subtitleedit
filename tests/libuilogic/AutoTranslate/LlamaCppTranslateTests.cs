@@ -4,6 +4,28 @@ namespace LibUiLogicTests.AutoTranslate;
 
 public class LlamaCppTranslateTests
 {
+    [Theory]
+    [InlineData("Q4_K_M")]
+    [InlineData("Q8_0")]
+    public void BilgeTranslate_CuratedAndCustomModels_KeepEmbeddedChatTemplate(string quant)
+    {
+        var fileName = $"Orkhon-Bilge-gemma3-27b-translate-{quant}.gguf";
+        var model = Assert.Single(LlamaCppServerManager.TranslateModels, m => m.FileName == fileName);
+        Assert.EndsWith("/resolve/main/" + fileName, model.Url);
+        Assert.False(model.CompletionOnly);
+        Assert.Null(model.ChatTemplate);
+        Assert.False(model.NoJinja);
+        Assert.Equal(0, model.Temperature);
+        Assert.Equal("Translate the following segment into {1}, without additional explanation.", model.PromptTemplate);
+
+        var custom = LlamaCppServerManager.CreateCustomModel("Bilge", $"Bilge-Gemma3-27B-Translate-{quant}.gguf", model.Size);
+        Assert.Equal(model.PromptTemplate, custom.PromptTemplate);
+        Assert.Equal(model.Temperature, custom.Temperature);
+        Assert.False(custom.CompletionOnly);
+        Assert.Null(custom.ChatTemplate);
+        Assert.False(custom.NoJinja);
+    }
+
     [Fact]
     public void TranslateModels_MiLmMtEntries_AreCompletionOnlyWithEmbeddedTextTemplate()
     {
@@ -50,11 +72,32 @@ public class LlamaCppTranslateTests
     }
 
     [Fact]
+    public void Rikai_CuratedAndCustomModels_UseBasicTranslationPrompt()
+    {
+        var model = Assert.Single(LlamaCppServerManager.TranslateModels, m => m.FileName.StartsWith("Rikai-", StringComparison.Ordinal));
+        Assert.EndsWith("/" + model.FileName, model.Url);
+        var path = Path.Combine("models", "Rikai-Japanese-English-Translation-3.3B-alpha-Q8_0.gguf");
+        var custom = LlamaCppServerManager.CreateCustomModel("Custom", path, "3.6 GB");
+        Assert.Equal(path, custom.FileName);
+        Assert.Empty(custom.Url);
+        foreach (var entry in new[] { model, custom })
+        {
+            Assert.True(entry.CompletionOnly);
+            Assert.Equal(0, entry.Temperature);
+            Assert.Null(entry.ChatTemplate);
+            Assert.False(entry.NoJinja);
+            Assert.Equal("Translate the following {0} text into {1}.\n\n{2}", entry.PromptTemplate);
+            Assert.True(entry.DisableFlashAttentionOnMac);
+        }
+    }
+
+    [Fact]
     public void TranslateModels_OtherEntries_AreNotCompletionOnly()
     {
         foreach (var model in LlamaCppServerManager.TranslateModels
                      .Where(m => !m.FileName.Contains("MiLMMT", System.StringComparison.OrdinalIgnoreCase) &&
-                                 !m.FileName.StartsWith("plamo-3-translate", System.StringComparison.OrdinalIgnoreCase)))
+                                 !m.FileName.StartsWith("plamo-3-translate", System.StringComparison.OrdinalIgnoreCase) &&
+                                 !m.FileName.StartsWith("Rikai-", StringComparison.OrdinalIgnoreCase)))
         {
             Assert.False(model.CompletionOnly);
         }

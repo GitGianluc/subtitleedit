@@ -192,7 +192,6 @@ public static partial class InitListViewAndEditBox
         var gridTextDisplayMode = SubtitleGridTextDisplayModeDisplay.FromSettings();
         var gapConverter = new DoubleToDisplayShortConverter();
         var inverseBooleanConverter = InverseBooleanConverter.Instance;
-        var textOneLineShortConverter = new TextOneLineShortConverter();
         var bookmarkColorConverter = new BookmarkColorToBrushConverter();
         var booleanToGridLengthConverter = new BooleanToGridLengthConverter();
         var booleanAndConverter = BooleanAndConverter.Instance;
@@ -1731,6 +1730,8 @@ public static partial class InitListViewAndEditBox
             VerticalAlignment = VerticalAlignment.Top,
         };
         
+        var timeFieldHeight = Math.Max(28, EditorChrome.FieldHeight);
+
         // Start Time controls
         var startTimePanel = new StackPanel
         {
@@ -1746,6 +1747,8 @@ public static partial class InitListViewAndEditBox
         startTimePanel.Children.Add(startTimeLabel);
         var timeCodeUpDown = new TimeCodeUpDown
         {
+            IsCompact = true,
+            Height = timeFieldHeight,
             DataContext = vm,
             UseVideoOffset = true,
             [AutomationProperties.NameProperty] = Se.Language.General.StartTime,
@@ -1787,6 +1790,8 @@ public static partial class InitListViewAndEditBox
         endTimePanel.Children.Add(endTimeLabel);
         var endCodeUpDown = new TimeCodeUpDown
         {
+            IsCompact = true,
+            Height = timeFieldHeight,
             DataContext = vm,
             // Like the start time above: the row holds a video-relative time, the box shows
             // (and reads back) "time code + video offset", so it matches the grid's Hide column.
@@ -1822,6 +1827,8 @@ public static partial class InitListViewAndEditBox
         durationPanel.Children.Add(durationLabel);
         var durationUpDown = new SecondsUpDown
         {
+            IsCompact = true,
+            Height = timeFieldHeight,
             DataContext = vm,
             [AutomationProperties.NameProperty] = Se.Language.General.Duration,
             [!SecondsUpDown.ValueProperty] = new Binding($"{nameof(vm.SelectedSubtitle)}.{nameof(SubtitleLineViewModel.Duration)}")
@@ -1839,6 +1846,29 @@ public static partial class InitListViewAndEditBox
         vm.EditBoxDurationUpDown = durationUpDown;
         durationPanel.Children.Add(durationUpDown);
         timeControlsPanel.Children.Add(durationPanel);
+
+        // Fit the three time fields once per layout, including their labels and spacing.
+        // Leave the drag minimum to the text column so a shorter panel can still scroll.
+        void FitTimeFields(object? sender, EventArgs e)
+        {
+            if (durationPanel.Bounds.Height <= 0 || editGrid.Parent is not Grid host)
+            {
+                return;
+            }
+
+            durationPanel.LayoutUpdated -= FitTimeFields;
+            var row = host.RowDefinitions[Grid.GetRow(editGrid)];
+            var height = Math.Ceiling(durationPanel.Bounds.Bottom + EditGridMargin * 2);
+            if (vm.PreferredEditSectionHeight == null && row.Height.IsAbsolute && row.Height.Value < height)
+            {
+                row.Height = new GridLength(height);
+            }
+        }
+
+        if (vm.ShowUpDownStartTime && vm.ShowUpDownEndTime && vm.ShowUpDownDuration)
+        {
+            durationPanel.LayoutUpdated += FitTimeFields;
+        }
 
 
         // Layer display
@@ -1928,7 +1958,7 @@ public static partial class InitListViewAndEditBox
             DataContext = vm,
             Value = IconNames.Bookmark,
             [!Icon.ForegroundProperty] = new Binding(nameof(vm.SelectedSubtitle) + "." + nameof(SubtitleLineViewModel.BookmarkColor)) { Converter = new BookmarkColorToBrushConverter() },
-            [!Visual.IsVisibleProperty] = new Binding(nameof(vm.SelectedSubtitle) + "." + nameof(SubtitleLineViewModel.Bookmark)) { Converter = notNullConverter },
+            [!Visual.IsVisibleProperty] = new Binding(nameof(vm.SelectedSubtitle) + "." + nameof(SubtitleLineViewModel.Bookmark)) { Converter = notNullConverter, FallbackValue = false },
             Margin = new Thickness(6, 0, 0, 1),
             VerticalAlignment = VerticalAlignment.Center,
         };
@@ -1939,19 +1969,26 @@ public static partial class InitListViewAndEditBox
                 vm.AddOrEditBookmarkCommand.Execute(null);
             }
         };
-        var bookmarkLabel = new Label
+        var bookmarkLabel = new TextBlock
         {
             FontSize = UiUtil.ScaledFontSize(10),
             [UiUtil.DesignFontSizeProperty] = 10,
             VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Margin = new Thickness(3, 0, 6, 0),
+            TextTrimming = TextTrimming.CharacterEllipsis,
             DataContext = vm,
-            [!Label.ForegroundProperty] = new Binding(nameof(vm.SelectedSubtitle) + "." + nameof(SubtitleLineViewModel.BookmarkColor)) { Converter = new BookmarkColorToBrushConverter() },
-            [!Label.ContentProperty] = new Binding(nameof(vm.SelectedSubtitle) + "." + nameof(SubtitleLineViewModel.Bookmark)) { Converter = textOneLineShortConverter },
-            [!Label.IsVisibleProperty] = new Binding(nameof(vm.SelectedSubtitle) + "." + nameof(SubtitleLineViewModel.Bookmark)) { Converter = notNullConverter },
+            [!TextBlock.ForegroundProperty] = new Binding(nameof(vm.SelectedSubtitle) + "." + nameof(SubtitleLineViewModel.BookmarkColor)) { Converter = bookmarkColorConverter },
+            [!TextBlock.TextProperty] = new Binding(nameof(vm.SelectedSubtitle) + "." + nameof(SubtitleLineViewModel.Bookmark))
+            {
+                Converter = new FuncValueConverter<string?, string>(note => note?.ReplaceLineEndings(" ").Trim() ?? string.Empty),
+            },
+            [!Visual.IsVisibleProperty] = new Binding(nameof(vm.SelectedSubtitle) + "." + nameof(SubtitleLineViewModel.Bookmark)) { Converter = notNullConverter, FallbackValue = false },
         };
         if (Se.Settings.Appearance.ShowHints)
         {
-            // The label is cut to one short line; the tooltip shows the whole (multi-line) note.
+            // Keep the full note accessible even when only the icon fits.
+            bookmarkIcon.Bind(ToolTip.TipProperty, new Binding(nameof(vm.SelectedSubtitle) + "." + nameof(SubtitleLineViewModel.Bookmark)));
             bookmarkLabel.Bind(ToolTip.TipProperty, new Binding(nameof(vm.SelectedSubtitle) + "." + nameof(SubtitleLineViewModel.Bookmark)));
         }
         bookmarkLabel.PointerPressed += (_, __) =>
@@ -1961,37 +1998,10 @@ public static partial class InitListViewAndEditBox
                 vm.AddOrEditBookmarkCommand.Execute(null);
             }
         };
-        var panelBookmark = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            HorizontalAlignment = HorizontalAlignment.Left,
-            VerticalAlignment = VerticalAlignment.Center,
-            [!Label.IsVisibleProperty] = new Binding(nameof(vm.SelectedSubtitle)) { Converter = notNullConverter },
-            Children =
-            {
-                bookmarkIcon,
-                bookmarkLabel,
-            }
-        };
-
-
-        var panelForTextLabel = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            HorizontalAlignment = HorizontalAlignment.Left,
-            VerticalAlignment = VerticalAlignment.Center,
-            Children =
-            {
-                textLabel,
-                panelBookmark,
-            }
-        };
-
-
-        textEditGrid.Children.Add(panelForTextLabel);
 
         var textCharsSecLabel = new TextBlock
         {
+            TextTrimming = TextTrimming.LeadingCharacterEllipsis,
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Bottom,
             FontSize = UiUtil.ScaledFontSize(12),
@@ -2007,7 +2017,14 @@ public static partial class InitListViewAndEditBox
             Mode = BindingMode.OneWay
         });
         ErrorCellForegroundConverter.FollowBackground(textCharsSecLabel);
-        textEditGrid.Children.Add(textCharsSecLabel);
+        // Reserve the counter before laying out the note. Let the available
+        // width decide when a bookmark needs an ellipsis (#18085).
+        DockPanel.SetDock(textCharsSecLabel, Dock.Right);
+        textEditGrid.Children.Add(new DockPanel
+        {
+            Children = { textLabel, bookmarkIcon, textCharsSecLabel, bookmarkLabel },
+        });
+
         var textEditor = MakeTextBox(vm);
 
         textEditGrid.Children.Add(textEditor);
@@ -2385,6 +2402,16 @@ public static partial class InitListViewAndEditBox
             buttonPanel.Children.Add(alignmentButton);
         }
 
+        // A flyout takes focus before its menu item runs. Remember which editor opened it.
+        var originalLastFocused = false;
+        if (Se.Settings.Appearance.TextBoxShowButtonSplit || Se.Settings.Appearance.TextBoxShowButtonFont)
+        {
+            void TrackFocus(object? sender, RoutedEventArgs e) => originalLastFocused = vm.EditTextBoxOriginal.IsFocused;
+            textEditor.AddHandler(InputElement.GotFocusEvent, TrackFocus, handledEventsToo: true);
+            textBoxOriginal.AddHandler(InputElement.GotFocusEvent, TrackFocus, handledEventsToo: true);
+            subtitleGrid.AddHandler(InputElement.GotFocusEvent, TrackFocus, handledEventsToo: true);
+        }
+
         if (Se.Settings.Appearance.TextBoxShowButtonSplit)
         {
             var splitFlyout = new MenuFlyout();
@@ -2397,15 +2424,6 @@ public static partial class InitListViewAndEditBox
             splitFlyout.Items.Add(splitVideoItem);
             splitFlyout.Items.Add(splitCursorItem);
             var splitButton = UiUtil.MakeButton((CommunityToolkit.Mvvm.Input.IRelayCommand?)null, IconNames.ViewSplitVertical, Se.Language.Main.SplitHint);
-
-            // The split commands use the caret of the focused text box (#14434), but by the time a
-            // menu item is clicked the focus has moved to the button. Follow the focus itself, not
-            // the mouse press on the button, so the keyboard and screen readers work too.
-            var originalLastFocused = false;
-            void TrackFocus(object? sender, RoutedEventArgs e) => originalLastFocused = vm.EditTextBoxOriginal.IsFocused;
-            textEditor.AddHandler(InputElement.GotFocusEvent, TrackFocus, handledEventsToo: true);
-            textBoxOriginal.AddHandler(InputElement.GotFocusEvent, TrackFocus, handledEventsToo: true);
-            subtitleGrid.AddHandler(InputElement.GotFocusEvent, TrackFocus, handledEventsToo: true);
 
             void Split(System.Windows.Input.ICommand command)
             {
@@ -2430,6 +2448,38 @@ public static partial class InitListViewAndEditBox
         {
             var colorButton = UiUtil.MakeButton(vm.ShowColorPickerOrSelectedTextCommand, IconNames.Palette, Se.Language.Main.ColorHint);
             buttonPanel.Children.Add(colorButton);
+        }
+
+        if (Se.Settings.Appearance.TextBoxShowButtonFont)
+        {
+            var fontFlyout = new MenuFlyout();
+            WindowService.SuspendUndockedTopmostWhileOpen(fontFlyout);
+            ITextBoxWrapper? GetTargetEditor()
+            {
+                var target = originalLastFocused ? vm.EditTextBoxOriginal : vm.EditTextBox;
+                return target.IsReadOnly || (originalLastFocused && !vm.CanEditOriginal) ? null : target;
+            }
+
+            var fontNameItem = new MenuItem { Header = Se.Language.General.FontNameDotDotDot };
+            fontNameItem.Click += async (_, _) => await vm.TextBoxFontNameForTarget(GetTargetEditor());
+            var fontSizeMenu = new MenuItem { Header = Se.Language.General.FontSize };
+            foreach (var size in new[] { 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 36, 40, 42, 48, 56, 64, 72, 80, 90, 100, 120, 144 })
+            {
+                var sizeItem = new MenuItem { Header = size.ToString(System.Globalization.CultureInfo.InvariantCulture) };
+                sizeItem.Click += (_, _) =>
+                {
+                    if (GetTargetEditor() is { } target)
+                    {
+                        vm.TextBoxFontSizeForTarget(target, size);
+                    }
+                };
+                fontSizeMenu.Items.Add(sizeItem);
+            }
+            fontFlyout.Items.Add(fontNameItem);
+            fontFlyout.Items.Add(fontSizeMenu);
+            var fontButton = UiUtil.MakeButton((CommunityToolkit.Mvvm.Input.IRelayCommand?)null, IconNames.FormatSize, Se.Language.Main.FontHint);
+            fontButton.Flyout = fontFlyout;
+            buttonPanel.Children.Add(fontButton);
         }
 
         if (Se.Settings.Appearance.TextBoxShowButtonRemoveFormatting)
@@ -2473,28 +2523,7 @@ public static partial class InitListViewAndEditBox
             Grid.SetRow(editGrid, editRowIndex);
             mainGrid.Children.Add(editGrid);
 
-            // GridSplitter overlaying the boundary between the subtitle grid (row 0) and the
-            // edit box (row 1) so the text box section can be resized vertically, like SE4
-            // (#10271). The splitter lives in the edit box's own row (no extra row - an extra
-            // row would shrink the grid viewport and break the grid scroll perf tests); with
-            // VerticalAlignment.Top it resizes the row above (grid, Star) and its own row
-            // (edit box, Auto -> becomes Pixel once the user drags). The negative top margin
-            // centers the 4 px strip on the boundary.
-            // With the text box above the grid the splitter sits on the edit row's bottom edge.
-            var above = editBoxPosition == SubtitleEditBoxPosition.Above;
-            var editBoxSplitter = new GridSplitter
-            {
-                Height = UiUtil.SplitterWidthOrHeight,
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-                VerticalAlignment = above ? VerticalAlignment.Bottom : VerticalAlignment.Top,
-                Margin = above
-                    ? new Thickness(0, 0, 0, -UiUtil.SplitterWidthOrHeight / 2.0)
-                    : new Thickness(0, -UiUtil.SplitterWidthOrHeight / 2.0, 0, 0)
-            };
-            Grid.SetRow(editBoxSplitter, editRowIndex);
-            mainGrid.Children.Add(editBoxSplitter);
-
-            TrackEditSectionMinimumHeight(mainGrid.RowDefinitions[editRowIndex], textEditGrid);
+            AttachEditBoxSplitter(vm, mainGrid, editRowIndex, textEditGrid, editBoxPosition == SubtitleEditBoxPosition.Above);
         }
 
 
@@ -2554,23 +2583,63 @@ public static partial class InitListViewAndEditBox
     /// </summary>
     internal static void AttachDetachedEditBoxSplitter(MainViewModel vm, Grid hostGrid, Grid editSection)
     {
-        var row = MakeEditSectionRow(null);
-        hostGrid.RowDefinitions[1].Height = KeepUserEditSectionHeight(vm, row.Height, row.MinHeight);
-        hostGrid.RowDefinitions[1].MinHeight = row.MinHeight;
-        vm.EditSectionRow = hostGrid.RowDefinitions[1];
-
-        var editBoxSplitter = new GridSplitter
-        {
-            Height = UiUtil.SplitterWidthOrHeight,
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(0, -UiUtil.SplitterWidthOrHeight / 2.0, 0, 0)
-        };
-        Grid.SetRow(editBoxSplitter, 1);
-        hostGrid.Children.Add(editBoxSplitter);
-
+        hostGrid.RowDefinitions[1] = MakeEditSectionRow(vm);
         var textEditGrid = editSection.Children.OfType<Grid>().First(g => g.Name == "SubtitleTextEditGrid");
-        TrackEditSectionMinimumHeight(hostGrid.RowDefinitions[1], textEditGrid);
+        AttachEditBoxSplitter(vm, hostGrid, 1, textEditGrid, above: false);
+    }
+
+    private static void AttachEditBoxSplitter(MainViewModel vm, Grid host, int index, Grid textEditGrid, bool above)
+    {
+        var row = host.RowDefinitions[index];
+        TrackEditSectionMinimumHeight(vm, row, textEditGrid);
+
+        // Overlay the boundary so the larger hit target costs no grid or editor space.
+        const int grip = 8;
+        var splitter = new GridSplitter
+        {
+            Height = grip,
+            ResizeDirection = GridResizeDirection.Rows,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = above ? VerticalAlignment.Bottom : VerticalAlignment.Top,
+            Margin = above ? new Thickness(0, 0, 0, -grip / 2) : new Thickness(0, -grip / 2, 0, 0),
+            Template = new FuncControlTemplate<GridSplitter>((_, _) =>
+            {
+                var line = new Border
+                {
+                    Height = 1,
+                    Background = EditorChrome.SeparatorBrush,
+                    VerticalAlignment = VerticalAlignment.Center,
+                };
+                var target = new Border { Background = Brushes.Transparent, Child = line };
+                target.PointerEntered += (_, _) =>
+                {
+                    line.Background = EditorChrome.AccentBrush;
+                    line.Height = 3;
+                };
+                target.PointerExited += (_, _) =>
+                {
+                    line.Background = EditorChrome.SeparatorBrush;
+                    line.Height = 1;
+                };
+                return target;
+            }),
+        };
+
+        double before = 0;
+        void RememberChange()
+        {
+            if (row.Height.IsAbsolute && row.Height.Value != before)
+            {
+                vm.PreferredEditSectionHeight = row.Height.Value;
+            }
+        }
+
+        splitter.DragStarted += (_, _) => before = row.Height.Value;
+        splitter.DragCompleted += (_, _) => RememberChange();
+        splitter.AddHandler(InputElement.KeyDownEvent, (_, _) => before = row.Height.Value, RoutingStrategies.Tunnel);
+        splitter.AddHandler(InputElement.KeyDownEvent, (_, _) => RememberChange(), RoutingStrategies.Bubble, handledEventsToo: true);
+        Grid.SetRow(splitter, index);
+        host.Children.Add(splitter);
     }
 
     // Background for a grid cell tinted with the error color. The row's IsSelected goes along
@@ -2861,41 +2930,11 @@ public static partial class InitListViewAndEditBox
     /// layout pass replaces both with the measured value (TrackEditSectionMinimumHeight), based on
     /// the text column. The time controls scroll independently.
     /// </summary>
-    private static RowDefinition MakeEditSectionRow(MainViewModel? vm)
+    private static RowDefinition MakeEditSectionRow(MainViewModel vm)
     {
         var floor = EditGridMinimumHeight + EditGridMargin * 2;
-        var row = new RowDefinition(new GridLength(floor, GridUnitType.Pixel)) { MinHeight = floor };
-        if (vm != null)
-        {
-            row.Height = KeepUserEditSectionHeight(vm, row.Height, floor);
-            vm.EditSectionRow = row;
-        }
-
-        return row;
-    }
-
-    /// <summary>
-    /// The height for a freshly built edit section row: the previous row's height when the user
-    /// dragged it taller than its floor, otherwise <paramref name="defaultHeight"/>. Every layout
-    /// rebuild (Settings OK/Apply, layout switch, undock) creates a new row, so without this the
-    /// text box snapped back to its minimum size (#15318). A row still at its floor is the
-    /// untouched seed and is not carried over, so the new row keeps tracking the measured floor.
-    /// </summary>
-    private static GridLength KeepUserEditSectionHeight(MainViewModel vm, GridLength defaultHeight, double floor)
-    {
-        var oldRow = vm.EditSectionRow;
-        if (oldRow == null || !oldRow.Height.IsAbsolute)
-        {
-            return defaultHeight;
-        }
-
-        var oldHeight = oldRow.Height.Value;
-        if (oldHeight <= oldRow.MinHeight + 0.5 || oldHeight <= floor)
-        {
-            return defaultHeight;
-        }
-
-        return new GridLength(oldHeight, GridUnitType.Pixel);
+        vm.EditSectionRow = new RowDefinition(new GridLength(vm.PreferredEditSectionHeight ?? floor)) { MinHeight = floor };
+        return vm.EditSectionRow;
     }
 
     /// <summary>
@@ -3155,7 +3194,7 @@ public static partial class InitListViewAndEditBox
     /// over the labels (#10271). Measured rather than stored: this is a derived layout fact,
     /// not something a user should configure.
     /// </summary>
-    private static void TrackEditSectionMinimumHeight(RowDefinition row, Grid textEditGrid)
+    private static void TrackEditSectionMinimumHeight(MainViewModel vm, RowDefinition row, Grid textEditGrid)
     {
         textEditGrid.LayoutUpdated += (_, _) =>
         {
@@ -3177,11 +3216,10 @@ public static partial class InitListViewAndEditBox
             // unconditional write here would spin.
             if (Math.Abs(row.MinHeight - needed) > 0.5)
             {
-                // Lift the fixed row along with its floor when it sits at (or below) the old
-                // floor - that is the untouched seed from MakeEditSectionRow, or a row the user
-                // dragged down to the limit before the UI font grew. A row the user dragged
-                // taller than the floor is left alone.
-                if (row.Height.IsAbsolute && row.Height.Value <= row.MinHeight + 0.5 && row.Height.Value < needed)
+                // Only lift the automatic seed. MinHeight constrains the displayed size
+                // without replacing a smaller manual preference after a font change.
+                if (vm.PreferredEditSectionHeight == null && row.Height.IsAbsolute &&
+                    row.Height.Value <= row.MinHeight + 0.5 && row.Height.Value < needed)
                 {
                     row.Height = new GridLength(needed, GridUnitType.Pixel);
                 }
@@ -3311,5 +3349,4 @@ public static partial class InitListViewAndEditBox
             },
             RoutingStrategies.Tunnel);
     }
-
 }

@@ -1,4 +1,4 @@
-﻿using Nikse.SubtitleEdit.Core.Enums;
+using Nikse.SubtitleEdit.Core.Enums;
 
 namespace Nikse.SubtitleEdit.Logic.Config.Language.Options;
 
@@ -297,6 +297,7 @@ public class LanguageSettings
     public string FrameModeSnapToVideoFrames { get; set; }
     public string TextBoxLimitNewLines { get; set; }
     public string TextBoxAutoWrapWhileTyping { get; set; }
+    public string AllowCtrlShiftToChangeTextDirection { get; set; }
     public string MpvOpenGl { get; set; }
     public string MpvSoftwareRendering { get; set; }
     public string MpvMetalRendering { get; set; }
@@ -396,11 +397,13 @@ public class LanguageSettings
     public string TextBoxButtonShowUnderline { get; set; }
     public string TextBoxButtonShowSplit { get; set; }
     public string TextBoxButtonShowColor { get; set; }
+    public string TextBoxButtonShowFont { get; set; }
     public string TextBoxButtonShowRemoveFormatting { get; set; }
     public string TextBoxButtonShowAiAssistant { get; set; }
     public string TextBoxButtonShowRecordSpeech { get; set; }
     public string WaveformSingleClickAction { get; set; }
     public string WaveformJumpPosition { get; set; }
+    public string WaveformJumpOffsetPercent { get; set; }
     public string WaveformKeepIfVisible { get; set; }
     public string WaveformCenterSubtitle { get; set; }
     public string WaveformNearLeftEdge { get; set; }
@@ -417,6 +420,15 @@ public class LanguageSettings
     public string WaveformToolbarItems { get; set; }
     public string MatchIconColorToTheme { get; set; }
     public string AnimateEmptyVideoBackdrop { get; set; }
+    public string ShowActorName { get; set; }
+    public string ActorNameSize { get; set; }
+    public string UseActorColors { get; set; }
+    public string AboveSubtitle { get; set; }
+    public string BeforeSubtitle { get; set; }
+    public string ActorNameOnly { get; set; }
+    public string SubtitleTextOnly { get; set; }
+    public string ActorNameAndText { get; set; }
+    public string ActorDisplayOff { get; set; }
     public string SubtitlePreviewProperties { get; set; }
     public string UsePositionFromSubtitleFile { get; set; }
     public string MarginIsPartOfSubtitleArea { get; set; }
@@ -738,6 +750,7 @@ public class LanguageSettings
         FrameModeSnapToVideoFrames = "Store times on video frames (not frames within each second)";
         TextBoxLimitNewLines = "Limit number of lines in subtitle text box";
         TextBoxAutoWrapWhileTyping = "Auto-wrap while typing";
+        AllowCtrlShiftToChangeTextDirection = "Allow Ctrl+Shift to change text direction";
         MpvOpenGl = "libmpv - OpenGL";
         MpvWidRendering = "libmpv - Native Window ID rendering";
         MpvSoftwareRendering = "libmpv - Software rendering (slow)";
@@ -837,11 +850,13 @@ public class LanguageSettings
         TextBoxButtonShowUnderline = "Text box: show underline button";
         TextBoxButtonShowSplit = "Text box: show split button";
         TextBoxButtonShowColor = "Text box: show color button";
+        TextBoxButtonShowFont = "Text box: show font button";
         TextBoxButtonShowRemoveFormatting = "Text box: show remove formatting button";
         TextBoxButtonShowAiAssistant = "Text box: show AI assistant button";
         TextBoxButtonShowRecordSpeech = "Text box: show record speech button (microphone to text)";
         WaveformSingleClickAction = "Waveform single-click action";
         WaveformJumpPosition = "Waveform position when jumping to a subtitle";
+        WaveformJumpOffsetPercent = "Subtitle start offset from left edge (%)";
         WaveformKeepIfVisible = "Keep position if visible, otherwise center";
         WaveformCenterSubtitle = "Always center subtitle";
         WaveformNearLeftEdge = "Align subtitle start near left edge";
@@ -858,6 +873,15 @@ public class LanguageSettings
         WaveformToolbarItems = "Waveform toolbar items";
         MatchIconColorToTheme = "Match icon color to theme foreground color";
         AnimateEmptyVideoBackdrop = "Animate empty video backdrop";
+        ShowActorName = "Show actor name";
+        ActorNameSize = "Actor name size (%)";
+        UseActorColors = "Use actor colors";
+        AboveSubtitle = "Above subtitle";
+        BeforeSubtitle = "Before subtitle";
+        ActorNameOnly = "Actor name";
+        SubtitleTextOnly = "Subtitle text";
+        ActorNameAndText = "Both";
+        ActorDisplayOff = "Off";
         SubtitlePreviewProperties = "Subtitle preview properties";
         UsePositionFromSubtitleFile = "Use position from subtitle file (TTML/PAC/EBU STL)";
         MarginIsPartOfSubtitleArea = "Margin is part of the subtitle area";

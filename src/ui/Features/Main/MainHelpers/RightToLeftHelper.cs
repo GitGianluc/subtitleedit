@@ -44,7 +44,14 @@ internal static class RightToLeftHelper
         AvaloniaProperty.RegisterAttached<TextBox, FlowDirection?>("TextDirectionOverride", typeof(RightToLeftHelper));
 
     private static FlowDirection GetTextBoxDirection(TextBox box, FlowDirection requested)
-        => box.GetValue(TextDirectionOverrideProperty) ?? GetContentDirection(box.Text, requested);
+    {
+        if (!Se.Settings.General.AllowCtrlShiftToChangeTextDirection)
+        {
+            box.ClearValue(TextDirectionOverrideProperty);
+        }
+
+        return box.GetValue(TextDirectionOverrideProperty) ?? GetContentDirection(box.Text, requested);
+    }
 
     // Follow the subtitle until the user chooses a direction for this editor (#16424).
     internal static void FollowContentDirection(TextBox textBox)
@@ -78,7 +85,7 @@ internal static class RightToLeftHelper
 
         textBox.AddHandler(InputElement.KeyUpEvent, (_, e) =>
         {
-            if (pending && shiftDirection is { } direction &&
+            if (Se.Settings.General.AllowCtrlShiftToChangeTextDirection && pending && shiftDirection is { } direction &&
                 e.Key is Key.LeftShift or Key.RightShift or Key.LeftCtrl or Key.RightCtrl)
             {
                 textBox.SetValue(TextDirectionOverrideProperty, direction);
@@ -138,25 +145,23 @@ internal static class RightToLeftHelper
     }
 
     /// <summary>
-    /// Re-runs the subtitle grid's cell bindings after the right to left mode
-    /// changed: the per line flow direction converter reads the setting, and
-    /// bindings do not re-evaluate on their own when a setting changes. Rebinding
-    /// the items source re-creates the rows; selection and scroll position are
-    /// restored.
+    /// Re-run the direction converter on visible cells. Newly realized rows read the
+    /// current setting when bound. Detaching ItemsSource during startup can leave
+    /// SelectedItem stuck on the first row even as the highlight moves (#18051).
     /// </summary>
-    internal static void RefreshDataGridBindings(TableView? grid, System.Collections.IEnumerable? itemsSource, object? selected)
+    internal static void RefreshDataGridBindings(TableView? grid)
     {
         if (grid == null)
         {
             return;
         }
 
-        grid.ItemsSource = null;
-        grid.ItemsSource = itemsSource;
-        if (selected != null)
+        foreach (var container in grid.GetRealizedContainers())
         {
-            grid.SelectedItem = selected;
-            grid.ScrollIntoView(selected);
+            if (container.DataContext is SubtitleLineViewModel line)
+            {
+                line.RefreshTextRendering();
+            }
         }
     }
 

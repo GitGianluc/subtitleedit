@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 
@@ -54,6 +55,7 @@ public sealed class MicrophoneRecorder : IDisposable
                 Arguments = arguments,
                 UseShellExecute = false,
                 RedirectStandardInput = true,
+                StandardErrorEncoding = Encoding.UTF8,
                 RedirectStandardError = true,
                 RedirectStandardOutput = true,
                 CreateNoWindow = true,
@@ -253,6 +255,20 @@ public sealed class MicrophoneRecorder : IDisposable
         return false;
     }
 
+    internal static ProcessStartInfo CreateDeviceProbeStartInfo(string executable, string arguments)
+    {
+        return new ProcessStartInfo(executable, "-nostdin " + arguments)
+        {
+            UseShellExecute = false,
+            RedirectStandardError = true,
+            RedirectStandardOutput = true,
+            // FFmpeg logs DirectShow device names as UTF-8 on stderr.
+            StandardErrorEncoding = Encoding.UTF8,
+            StandardOutputEncoding = Encoding.UTF8,
+            CreateNoWindow = true,
+        };
+    }
+
     /// <summary>Runs ffmpeg with <paramref name="arguments"/> and returns stdout+stderr (ffmpeg lists to stderr).</summary>
     private static string RunFfmpeg(string arguments)
     {
@@ -260,15 +276,7 @@ public sealed class MicrophoneRecorder : IDisposable
         {
             using var process = new Process
             {
-                StartInfo =
-                {
-                    FileName = FfmpegHelper.GetFfmpegLocation(),
-                    Arguments = "-nostdin " + arguments,
-                    UseShellExecute = false,
-                    RedirectStandardError = true,
-                    RedirectStandardOutput = true,
-                    CreateNoWindow = true,
-                }
+                StartInfo = CreateDeviceProbeStartInfo(FfmpegHelper.GetFfmpegLocation(), arguments),
             };
             process.Start();
             var stderrTask = process.StandardError.ReadToEndAsync();

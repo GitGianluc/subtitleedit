@@ -606,6 +606,7 @@ public class SettingsPage : UserControl
                 new Binding(nameof(_vm.IsFramesTimeCodeMode)) { Source = _vm }),
             MakeCheckboxSetting(Se.Language.Options.Settings.TextBoxLimitNewLines, nameof(_vm.TextBoxLimitNewLines)),
             MakeCheckboxSetting(Se.Language.Options.Settings.TextBoxAutoWrapWhileTyping, nameof(_vm.TextBoxAutoWrapWhileTyping)),
+            MakeCheckboxSetting(Se.Language.Options.Settings.AllowCtrlShiftToChangeTextDirection, nameof(_vm.AllowCtrlShiftToChangeTextDirection)),
             MakeCheckboxSetting(Se.Language.General.LockTimeCodes, nameof(_vm.LockTimeCodes)),
             MakeCheckboxSetting(Se.Language.Options.Settings.RememberPositionAndSize, nameof(_vm.RememberPositionAndSize)),
             MakeCheckboxSetting(Se.Language.Options.Settings.TitleBarFullFileName, nameof(_vm.TitleBarFullFileName)),
@@ -869,6 +870,9 @@ public class SettingsPage : UserControl
                     Se.Language.General.FontSize,
                     Se.Language.General.Bold,
                     Se.Language.General.Alignment,
+                    Se.Language.Options.Settings.ShowActorName,
+                    Se.Language.Options.Settings.ActorNameSize,
+                    Se.Language.Options.Settings.UseActorColors,
                     Se.Language.Options.Settings.TextJustify,
                     Se.Language.Options.Settings.UsePositionFromSubtitleFile,
                     Se.Language.General.Margin,
@@ -1019,6 +1023,13 @@ public class SettingsPage : UserControl
                 {
                     Mode = BindingMode.TwoWay,
                 }
+            }),
+
+            new SettingsItem(Se.Language.Options.Settings.WaveformJumpOffsetPercent, () =>
+            {
+                var offset = MakeNumericUpDownInt(nameof(_vm.WaveformJumpOffsetPercent), 0, SeWaveform.MaximumJumpOffsetPercent);
+                offset[!Control.IsEnabledProperty] = new Binding(nameof(_vm.IsWaveformJumpOffsetEnabled)) { Source = _vm };
+                return offset;
             }),
 
             new SettingsItem(Se.Language.Options.Settings.WaveformExtractAudioFormat,
@@ -1318,6 +1329,7 @@ public class SettingsPage : UserControl
             MakeCheckboxSetting(Se.Language.Options.Settings.TextBoxButtonShowAlignment, nameof(_vm.TextBoxButtonShowAlignment)),
             MakeCheckboxSetting(Se.Language.Options.Settings.TextBoxButtonShowSplit, nameof(_vm.TextBoxButtonShowSplit)),
             MakeCheckboxSetting(Se.Language.Options.Settings.TextBoxButtonShowColor, nameof(_vm.TextBoxButtonShowColor)),
+            MakeCheckboxSetting(Se.Language.Options.Settings.TextBoxButtonShowFont, nameof(_vm.TextBoxButtonShowFont)),
             MakeCheckboxSetting(Se.Language.Options.Settings.TextBoxButtonShowRemoveFormatting, nameof(_vm.TextBoxButtonShowRemoveFormatting)),
             MakeCheckboxSetting(Se.Language.Options.Settings.TextBoxButtonShowAiAssistant, nameof(_vm.TextBoxButtonShowAiAssistant)),
             MakeCheckboxSetting(Se.Language.Options.Settings.TextBoxButtonShowRecordSpeech, nameof(_vm.TextBoxButtonShowRecordSpeech)),
@@ -1667,7 +1679,7 @@ public class SettingsPage : UserControl
             ColumnSpacing = 12,
             RowSpacing = 6,
         };
-        for (var i = 0; i < 15; i++)
+        for (var i = 0; i < 18; i++)
         {
             grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Auto) });
         }
@@ -1713,6 +1725,30 @@ public class SettingsPage : UserControl
 
         grid.Add(labelShadowWidth, 14);
         grid.Add(numericUpDownShadowWidth, 14, 1);
+
+        var settings = Se.Language.Options.Settings;
+        AddActorChoice(15, settings.ShowActorName, nameof(vm.PreviewActorNameIndex),
+            [settings.ActorDisplayOff, settings.AboveSubtitle, settings.BeforeSubtitle]);
+
+        var sizeLabel = SettingsChrome.MakeLabel(settings.ActorNameSize);
+        grid.Add(sizeLabel, 16);
+        grid.Add(UiUtil.MakeNumericUpDownInt(60, 100, 75, 130, vm, nameof(vm.PreviewActorNameSize)).WithLabeledBy(sizeLabel), 16, 1);
+
+        AddActorChoice(17, settings.UseActorColors, nameof(vm.PreviewActorColorsIndex),
+            [settings.ActorDisplayOff, settings.ActorNameOnly, settings.SubtitleTextOnly, settings.ActorNameAndText]);
+
+        void AddActorChoice(int row, string caption, string property, string[] items)
+        {
+            var label = SettingsChrome.MakeLabel(caption);
+            var choice = new ComboBox
+            {
+                ItemsSource = items,
+                [!SelectingItemsControl.SelectedIndexProperty] = new Binding(property) { Source = vm, Mode = BindingMode.TwoWay },
+            }.WithLabeledBy(label);
+            choice.Classes.Add(StretchInGroupClass);
+            grid.Add(label, row);
+            grid.Add(choice, row, 1);
+        }
 
         foreach (var child in grid.Children)
         {

@@ -18,6 +18,29 @@ public class NOcrLatinSubtitleTests
     }
 
     [Fact]
+    public void ShippedDatabase_DvdLowercaseTDoesNotMatchSmallComma()
+    {
+        Check(LoadLatin(), "t", 3, false, """
+            ..###..
+            ..###..
+            ..###..
+            #######
+            #######
+            ..###..
+            ..###..
+            ..###..
+            ..###..
+            ..###..
+            ..###..
+            ..###..
+            ..###..
+            ..###..
+            ..#####
+            ...####
+            """);
+    }
+
+    [Fact]
     public void ShippedDatabase_DottedIAndFlatTopFive()
     {
         var db = LoadLatin();
@@ -885,6 +908,19 @@ public class NOcrLatinSubtitleTests
     [InlineData("o-acute", "ó", 0, false)]
     [InlineData("a-ring", "å", 0, false)]
     [InlineData("italic-open-counter-o", "o", 10, true)]
+    [InlineData("condensed-e", "e", 17, false)]
+    [InlineData("condensed-a", "a", 17, false)]
+    [InlineData("condensed-acute-e", "é", 3, false)]
+    [InlineData("condensed-j", "j", 0, false)]
+    [InlineData("condensed-j", "j", 16, false)]
+    [InlineData("condensed-italic-e", "e", 19, true)]
+    [InlineData("condensed-italic-q", "Q", 4, true)]
+    [InlineData("condensed-asterisk", "*", 1, false)]
+    [InlineData("sup-inverted-question", "¿", 12, false)]
+    [InlineData("sup-italic-inverted-question", "¿", 11, true)]
+    [InlineData("sup-a-acute", "á", 0, false)]
+    [InlineData("sup-a-grave", "à", 0, false)]
+    [InlineData("sup-italic-i-circumflex", "î", 0, true)]
     [InlineData("inverted-question", "¿", 10, false)]
     [InlineData("inverted-question-wide", "¿", 11, false)]
     [InlineData("inverted-exclamation", "¡", 9, false)]
@@ -902,13 +938,324 @@ public class NOcrLatinSubtitleTests
     [InlineData("italic-thin-f", "f", 1, true)]
     [InlineData("dutch-e-acute", "é", 1, false)]
     [InlineData("dutch-e-grave", "è", 1, false)]
+    [InlineData("fraction-slash", "/", 0, false)]
+    [InlineData("italic-r", "r", 12, true)]
     [InlineData("percent-wide", "%", 0, false)]
+    [InlineData("joined-qu", "Qu", 3, false)]
+    [InlineData("eighth-note", "♪", 9, false)]
+    [InlineData("italic-fa", "fa", 0, true)]
+    [InlineData("italic-l-period", "l.", 0, true)]
+    [InlineData("italic-ry", "ry", 14, true)]
+    [InlineData("italic-ry-period", "ry.", 14, true)]
+    [InlineData("italic-zy", "zy", 15, true)]
+    [InlineData("italic-ryt", "ryt", 6, true)]
+    [InlineData("swedish-a-ring", "å", 0, false)]
+    [InlineData("italic-gj", "gj", 1, true)]
+    [InlineData("italic-oy-slash", "øy", 9, true)]
+    [InlineData("c-caron", "Č", 0, false)]
+    [InlineData("italic-h", "h", 0, true)]
+    [InlineData("sharp-s", "ß", 0, false)]
+    [InlineData("joined-wi", "wi", 1, false)]
+    [InlineData("italic-ffi", "ffi", 0, true)]
+    [InlineData("italic-i-diaeresis", "ï", 1, true)]
+    [InlineData("capital-a-ring", "Å", 0, false)]
+    [InlineData("joined-yf", "yf", 0, false)]
+    [InlineData("gradient-w", "W", 1, false)]
+    [InlineData("small-c-caron", "č", 1, false)]
+    [InlineData("small-s-caron", "š", 1, false)]
+    [InlineData("italic-rfo-slash", "rfø", 0, true)]
+    [InlineData("italic-ffe-acute", "ffé", 0, true)]
+    [InlineData("italic-fa-ring", "få", 0, true)]
+    [InlineData("italic-a-diaeresis", "Ä", 0, true)]
+    [InlineData("italic-note", "♪", 3, true)]
+    [InlineData("italic-e-circumflex", "ê", 0, true)]
+    [InlineData("italic-e-acute", "é", 0, true)]
+    [InlineData("italic-e-grave", "è", 0, true)]
+    [InlineData("norwegian-italic-j", "J", 4, true)]
+    [InlineData("dvd-comma", ",", 16, false)]
+    [InlineData("dvd-italic-r", "r", 6, true)]
+    [InlineData("dvd-joined-es", "es", 6, false)]
+    [InlineData("dvd-capital-j", "J", 0, false)]
+    [InlineData("dvd-italic-l", "l", 0, true)]
+    [InlineData("dvd-joined-et", "et", 3, false)]
+    [InlineData("dvd-joined-cy", "cy", 6, false)]
+    [InlineData("dvd-italic-sharp-s", "ß", 0, true)]
+    [InlineData("dvd-italic-slash-h", "/h", 0, true)]
+    [InlineData("dvd-italic-o-diaeresis", "ö", 0, true)]
+    [InlineData("dvd-italic-st", "St", 0, true)]
+    [InlineData("dvd-italic-23", "23", 0, true)]
+    [InlineData("english-percent", "%", 3, false)]
+    [InlineData("dvd-pound", "£", 1, false)]
+    [InlineData("dvd-capital-m", "M", 0, false)]
+    [InlineData("dvd-joined-ttl", "ttl", 0, false)]
+    [InlineData("dvd-joined-la", "la", 0, false)]
+    [InlineData("dvd-three", "3", 1, false)]
+    [InlineData("italic-joined-3t", "3t", 0, true)]
+    [InlineData("joined-fj", "fj", 0, false)]
+    [InlineData("joined-z-period", "z.", 11, false)]
+    [InlineData("joined-dash-s", "-S", 0, false)]
+    [InlineData("joined-fj-narrow", "fj", 0, false)]
+    [InlineData("joined-dash-j", "-J", 0, false)]
+    [InlineData("dvd-joined-lt", "lt", 0, false)]
+    [InlineData("spanish-exclamation", "!", 0, false)]
+    [InlineData("italic-open-bracket", "[", 0, true)]
+    [InlineData("italic-close-bracket", "]", 0, true)]
+    [InlineData("italic-close-bracket-wide", "]", 3, true)]
+    [InlineData("small-comma", ",", 16, false)]
+    [InlineData("joined-t-period", "t.", 2, false)]
+    [InlineData("capital-q", "Q", 2, false)]
+    [InlineData("slanted-comma", ",", 34, false)]
+    [InlineData("narrow-zero", "0", 2, false)]
+    [InlineData("fraction-slash-upright", "/", 0, false)]
+    [InlineData("upright-bold-a", "a", 9, false)]
+    [InlineData("italic-round-e", "e", 15, true)]
+    [InlineData("sup-polish-z-dot", "Ż", 0, false)]
+    [InlineData("sup-polish-z-acute", "Ź", 0, false)]
+    [InlineData("sup-polish-c-acute", "ć", 9, false)]
+    [InlineData("sup-polish-a-ogonek-z-dot", "ąż", 2, false)]
+    [InlineData("sup-polish-italic-l-stroke", "ł", 0, true)]
+    [InlineData("sup-polish-n-acute", "ń", 0, false)]
+    [InlineData("sup-italic-tall-p", "p", 7, true)]
+    [InlineData("sup-joined-tw", "tw", 9, false)]
+    [InlineData("sup-tall-j", "j", 2, false)]
+    [InlineData("sup-polish-fi", "fi", 0, false)]
+    [InlineData("sup-polish-pl-stroke", "pł", 1, false)]
+    [InlineData("sup-polish-wi", "wi", 1, false)]
+    [InlineData("sup-polish-rm", "rm", 6, true)]
+    [InlineData("sup-polish-wl-stroke", "wł", 0, false)]
+    [InlineData("sup-polish-ly-stroke", "ły", 0, false)]
     public void ShippedDatabase_LargeLatinGlyphs(string fixture, string text, int top, bool italic)
     {
         var path = Path.Combine(AppContext.BaseDirectory, "Ocr", "LargeLatin", fixture + ".png");
         using var image = SKBitmap.Decode(path);
         Assert.NotNull(image);
         Check(LoadLatin(), text, top, italic, new NikseBitmap2(image));
+    }
+
+    [Theory]
+    [InlineData("percent-three-pieces", "fr", "%")]
+    [InlineData("percent-three-pieces-wide", "fr", "%")]
+    [InlineData("french-il", "fr", "Il")]
+    [InlineData("spanish-llame", "es", "llame")]
+    [InlineData("spanish-el", "es", "Él")]
+    [InlineData("ikari", "it", "Ikari")]
+    [InlineData("il", "it", "Il")]
+    [InlineData("inneren", "de", "Inneren")]
+    [InlineData("el", "es", "El")]
+    [InlineData("ingen", "sv", "Ingen")]
+    [InlineData("ici", "fr", "Ici")]
+    [InlineData("iz", "sl", "Iz")]
+    [InlineData("fbis", "nb", "FBIs")]
+    [InlineData("three-percent", "en", "3%")]
+    [InlineData("its-joined", "en", "It's")]
+    [InlineData("dvd-right", "en", "Right.")]
+    [InlineData("dvd-im", "en", "I'm")]
+    [InlineData("theyll-joined", "en", "They'll")]
+    [InlineData("its", "en", "Its")]
+    [InlineData("item", "en", "Item")]
+    [InlineData("ichigaki", "en", "Ichigaki")]
+    [InlineData("imagine", "en", "Imagine")]
+    [InlineData("ida", "en", "Ida")]
+    [InlineData("iowa", "en", "Iowa")]
+    public void ShippedDatabase_SplitWord(string fixture, string language, string expected)
+    {
+        using var image = SKBitmap.Decode(Path.Combine(AppContext.BaseDirectory, "Ocr", "LargeLatin", $"sup-{fixture}.png"));
+        using var padded = new SKBitmap(image.Width + 4, image.Height + 4);
+        using var canvas = new SKCanvas(padded);
+        canvas.Clear(SKColors.Transparent);
+        canvas.DrawBitmap(image, 2, 2);
+        var parent = new NikseBitmap2(padded);
+        var letters = NikseBitmapImageSplitter2.SplitBitmapToLettersNew(parent, 12, false, true, 20, true);
+        var db = LoadLatin();
+        db.SetLanguageHint(language);
+        foreach (var batch in new[] { true, false })
+        {
+            var text = "";
+            var caseFixer = new NOcrCaseFixer();
+            for (var i = 0; i < letters.Count; i++)
+            {
+                var item = letters[i];
+                var match = db.GetMatch(parent, letters, item, item.Top, true, 25, lastDitch: batch, italicFactor: batch ? 0 : 0.2);
+                Assert.NotNull(match);
+                text += caseFixer.FixUppercaseLowercaseIssues(item, match);
+                i += Math.Max(0, match.ExpandCount - 1);
+            }
+
+            Assert.Equal(expected, text);
+        }
+    }
+
+    [Theory]
+    [InlineData("sup-ten-thousand", "en", 20, "10,000")]
+    [InlineData("sup-berlin-percent", "en", 12, "Dear % friend...")]
+    [InlineData("sup-corbel-percent", "en", 12, "Dear % friend...")]
+    [InlineData("sup-tahoma-percent", "en", 12, "Dear % friend...")]
+    [InlineData("sup-times-percent", "en", 12, "Dear % friend...")]
+    [InlineData("sup-berlin-pronoun", "en", 12, "I am writing in % to you.")]
+    [InlineData("sup-corbel-pronoun", "en", 12, "I am writing in % to you.")]
+    [InlineData("sup-polish-fox", "pl", 32, "- Prawda, panie Fox? - Święte słowa.")]
+    [InlineData("sup-polish-accents", "pl", 32, "Wiesz, czemu upadamy? Żebyśmy mogli się pozbierać.")]
+    [InlineData("sup-polish-rachel", "pl", 12, "Rachel, pokaż to!")]
+    [InlineData("sup-english-iago", "en", 24, "the character of Iago in Shakespeare's play Othello,")]
+    [InlineData("sup-english-youre", "en", 24, "that you're talking about having kids when we--")]
+    [InlineData("sup-english-growls", "en", 32, "[growls]")]
+    [InlineData("sup-english-clover", "en", 32, "[Ava] Clover, what you got for me?")]
+    [InlineData("sup-english-gloss", "en", 32, "gloss over or completely ignore.")]
+    [InlineData("sup-english-ids", "en", 32, "but I made copies of their IDs, just in case.")]
+    [InlineData("sup-italic-bergman", "en", 32, "BERGMAN: ... the terseness of Kraft and the grim lines of Jim McDivitt.")]
+    [InlineData("sup-italic-chattering", "en", 32, "(INDISTINCT CHATTERING)")]
+    [InlineData("sup-danish-ikke", "da", 26, "Ikke for meget.")]
+    [InlineData("sup-english-apostrophe", "en", 26, "so I don't really have any business asking you for this...")]
+    public void ShippedDatabase_RecognizesSubtitleLines(string fixture, string language, int minHeight, string expected)
+    {
+        foreach (var batch in new[] { false, true })
+        {
+            Assert.Equal(expected, RecognizeSubtitle(fixture, language, minHeight, batch));
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ShippedDatabase_PreservesStrokedLBelowAnAccentedCapital(bool batch)
+    {
+        var text = RecognizeSubtitle("sup-polish-stroke", "pl", 12, batch);
+        // The case fixer learns capital heights from preceding subtitles.
+        Assert.EndsWith("Żebrał jak pies.", text, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void ShippedDatabase_FrenchElisionDoesNotBecomeAnEnglishContraction()
+    {
+        var text = RecognizeSubtitle("sup-french-elision", "fr", 24, true);
+        Assert.Contains("qu'Il a", text);
+    }
+
+    private static string RecognizeSubtitle(string fixture, string language, int minHeight, bool batch)
+    {
+        using var image = SKBitmap.Decode(Path.Combine(AppContext.BaseDirectory, "Ocr", "LargeLatin", fixture + ".png"));
+        var parent = new NikseBitmap2(image);
+        var letters = NikseBitmapImageSplitter2.SplitBitmapToLettersNew(parent, NOcrSpaceDetector.SplitPixelsAreSpace, false, true, minHeight, true);
+        letters = new NOcrSpaceDetector().RemoveFalseSpaces(letters, out var pixelsAreSpace);
+        var db = LoadLatin();
+        db.SetLanguageHint(language);
+        var caseFixer = new NOcrCaseFixer();
+        var matches = new List<NOcrChar>();
+        for (var i = 0; i < letters.Count; i++)
+        {
+            var item = letters[i];
+            if (item.NikseBitmap == null)
+            {
+                matches.Add(new NOcrChar { Text = item.SpecialCharacter!, ImageSplitterItem = item });
+                continue;
+            }
+
+            var match = db.GetMatch(parent, letters, item, item.Top, true, 25, lastDitch: batch, italicFactor: batch ? 0 : 0.2);
+            Assert.NotNull(match);
+            matches.Add(new NOcrChar
+            {
+                Text = caseFixer.FixUppercaseLowercaseIssues(item, match),
+                Italic = match.Italic,
+                ExpandCount = match.ExpandCount,
+                ImageSplitterItem = item,
+            });
+            i += Math.Max(0, match.ExpandCount - 1);
+        }
+
+        var spaced = NOcrSpaceDetector.FixSpacingAfterRecognition(matches, pixelsAreSpace, letters);
+        NOcrCaseFixer.FixUppercaseWords(spaced);
+        return ItalicTextMerger.MergeWithItalicTags(spaced).Replace("<i>", "").Replace("</i>", "").ReplaceLineEndings(" ");
+    }
+
+    [Fact]
+    public void FrenchPronoun_DoesNotChangeTheLastStrokeOfRomanThree()
+    {
+        using var image = SKBitmap.Decode(Path.Combine(AppContext.BaseDirectory, "Ocr", "LargeLatin", "sup-spanish-llame.png"));
+        var pieces = NikseBitmapImageSplitter2.SplitBitmapToLettersNew(new NikseBitmap2(image), 12, false, true, 20, true);
+        var bar = pieces[0].NikseBitmap!;
+        var parent = new NikseBitmap2(3 * (bar.Width + 1), bar.Height);
+        var strokes = new List<ImageSplitterItem2>();
+        for (var i = 0; i < 3; i++)
+        {
+            var left = i * (bar.Width + 1);
+            strokes.Add(new ImageSplitterItem2(left, 0, bar));
+            for (var y = 0; y < bar.Height; y++)
+            {
+                for (var x = 0; x < bar.Width; x++)
+                {
+                    parent.SetPixel(left + x, y, bar.GetPixel(x, y));
+                }
+            }
+        }
+
+        var db = LoadLatin();
+        db.SetLanguageHint("fr");
+        Assert.All(strokes, stroke => Assert.Equal("I", db.GetMatch(parent, strokes, stroke, 0, true, 25)?.Text));
+        Assert.Equal("l", db.GetMatch(parent, strokes[1..], strokes[2], 0, true, 25)?.Text);
+    }
+
+    [Fact]
+    public void FrenchElision_LeavesTheCloserPairForTheOpeningQuote()
+    {
+        using var image = SKBitmap.Decode(Path.Combine(AppContext.BaseDirectory, "Ocr", "LargeLatin", "sup-raised-apostrophe.png"));
+        var parent = new NikseBitmap2(36, 18);
+        var marks = new List<ImageSplitterItem2>();
+        foreach (var x in new[] { 1, 13, 23 })
+        {
+            var bitmap = new NikseBitmap2(image);
+            marks.Add(new ImageSplitterItem2(x, 1, bitmap) { Top = 1 });
+            for (var y = 0; y < image.Height; y++)
+            {
+                for (var column = 0; column < image.Width; column++)
+                {
+                    parent.SetPixel(x + column, y + 1, bitmap.GetPixel(column, y));
+                }
+            }
+        }
+
+        var db = LoadLatin();
+        db.SetLanguageHint("fr");
+        Assert.Equal("'", db.GetMatch(parent, marks, marks[0], 1, true, 25)?.Text);
+        var quote = db.GetMatch(parent, marks, marks[1], 1, true, 25);
+        Assert.Equal("\"", quote?.Text);
+        Assert.Equal(2, quote!.ExpandCount);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(11)]
+    public void CondensedFrench_BarsAndRaisedApostrophe(int offset)
+    {
+        ImageSplitterItem2 Piece(string name, int left, int top)
+        {
+            using var image = SKBitmap.Decode(Path.Combine(AppContext.BaseDirectory, "Ocr", "LargeLatin", $"condensed-{name}.png"));
+            return new ImageSplitterItem2(left, top + offset, new NikseBitmap2(image))
+            {
+                Top = top + offset,
+                Baseline = 47 + offset,
+            };
+        }
+
+        var db = LoadLatin();
+        db.SetLanguageHint("fr");
+        var upper = Piece("capital-i", 0, 3);
+        var lower = Piece("lower-l", 14, 0);
+        var parent = new NikseBitmap2(80, 60);
+        List<ImageSplitterItem2> line = [upper, lower, new(" "), Piece("lower-l", 39, 0), Piece("apostrophe", 49, 4), Piece("a", 54, 17)];
+        string? Read(int i) => db.GetMatch(parent, line, line[i], line[i].Top, true, 25)?.Text;
+        Assert.Equal("I", Read(0));
+        Assert.Equal("l", Read(1));
+        Assert.Equal("l", Read(3));
+        Assert.Equal("'", Read(4));
+    }
+
+    [Fact]
+    public void RaisedItalicApostrophe_UsesLineBaseline()
+    {
+        using var image = SKBitmap.Decode(Path.Combine(AppContext.BaseDirectory, "Ocr", "LargeLatin", "sup-raised-apostrophe.png"));
+        var mark = new ImageSplitterItem2(0, 0, new NikseBitmap2(image)) { Baseline = 43 };
+        List<ImageSplitterItem2> letters = [mark, Letter("a", 9), Letter("b", 0), Letter("e", 9)];
+        Assert.Equal("'", LoadLatin().GetMatch(mark.NikseBitmap!, letters, mark, 0, true, 25)?.Text);
     }
 
     [Fact]
@@ -970,12 +1317,14 @@ public class NOcrLatinSubtitleTests
         }
     }
 
-    [Fact]
-    public void SplitPercentConsumesBothOverlappingPieces()
+    [Theory]
+    [InlineData("percent-upper", "percent-lower", 1, "%", false)]
+    [InlineData("italic-apostrophe", "italic-t", 2, "'t", true)]
+    public void ShippedDatabase_ConsumesBothOverlappingPieces(string first, string second, int secondTop, string text, bool italic)
     {
         var db = LoadLatin();
-        var parent = new NikseBitmap2(46, 38);
-        ImageSplitterItem2 Piece(string name, int left)
+        var parent = new NikseBitmap2(46, 46);
+        ImageSplitterItem2 Piece(string name, int left, int top)
         {
             using var image = SKBitmap.Decode(Path.Combine(AppContext.BaseDirectory, "Ocr", "LargeLatin", name + ".png"));
             for (var y = 0; y < image.Height; y++)
@@ -984,19 +1333,23 @@ public class NOcrLatinSubtitleTests
                 {
                     if (image.GetPixel(x, y).Alpha > 150)
                     {
-                        parent.SetPixel(left + x, y + 1, SKColors.White);
+                        parent.SetPixel(left + x, y + top, SKColors.White);
                     }
                 }
             }
 
-            return new ImageSplitterItem2(left, 1, new NikseBitmap2(image)) { Top = 1 };
+            return new ImageSplitterItem2(left, top, new NikseBitmap2(image)) { Top = top };
         }
 
-        var upper = Piece("percent-upper", 1);
-        var lower = Piece("percent-lower", 9);
-        var match = db.GetMatch(parent, [upper, lower], upper, 1, true, 25);
-        Assert.Equal("%", match?.Text);
-        Assert.Equal(2, match!.ExpandCount);
+        var left = Piece(first, 1, 1);
+        var right = Piece(second, 9, secondTop);
+        foreach (var batch in new[] { true, false })
+        {
+            var match = db.GetMatch(parent, [left, right], left, 1, true, 25, lastDitch: batch, italicFactor: batch ? 0 : 0.2);
+            Assert.Equal(text, match?.Text);
+            Assert.Equal(italic, match!.Italic);
+            Assert.Equal(2, match.ExpandCount);
+        }
     }
 
     [Fact]
@@ -1033,12 +1386,14 @@ public class NOcrLatinSubtitleTests
         Assert.Equal("l", Read([bar, k]));
     }
 
-    [Fact]
-    public void EnglishHintResolvesBarBeforeSlWithoutChangingOtherLanguages()
+    [Theory]
+    [InlineData("s", "l", 0)]
+    [InlineData("r", "e", 9)]
+    public void EnglishHintResolvesInitialBarWithoutChangingOtherLanguages(string first, string second, int top)
     {
         var db = LoadLatin();
         var bar = Letter("bar", 0);
-        List<ImageSplitterItem2> letters = [bar, Letter("s", 9), Letter("l", 0), Letter("a", 9)];
+        List<ImageSplitterItem2> letters = [bar, Letter(first, 9), Letter(second, top), Letter("a", 9)];
         string? Read() => db.GetMatch(bar.NikseBitmap!, letters, bar, 0, true, 25, lastDitch: true)?.Text;
 
         db.SetLanguageHint("en-US");

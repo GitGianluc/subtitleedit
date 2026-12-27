@@ -4,6 +4,16 @@ namespace UITests.Logic.Download;
 
 public class YtDlpDownloadServiceTests
 {
+    [Fact]
+    [Trait("Category", "ExternalToolEncoding")]
+    public void Downloads_PreserveUnicodeInErrors()
+    {
+        var info = YtDlpDownloadService.CreateDownloadStartInfo("yt-dlp");
+        Assert.Equal(new[] { "--encoding", "utf-8" }, info.ArgumentList);
+        Assert.NotNull(info.StandardErrorEncoding);
+        Assert.Equal("ERROR: 日本語", info.StandardErrorEncoding.GetString("ERROR: 日本語"u8));
+    }
+
     [Theory]
     [InlineData("2025.07.21", true)]   // definitively older → nag
     [InlineData(YtDlpDownloadService.CurrentVersion, false)] // current → don't nag
@@ -51,6 +61,20 @@ public class YtDlpDownloadServiceTests
         var actual = YtDlpDownloadService.ExtractVersion(output);
 
         Assert.Equal(expected, actual);
+    }
+
+    [Fact]
+    [Trait("Category", "ExternalToolEncoding")]
+    public void TitleProbe_RequestsAndDecodesUtf8()
+    {
+        var info = YtDlpDownloadService.CreateTitleStartInfo("yt-dlp");
+        var index = info.ArgumentList.IndexOf("--encoding");
+        Assert.True(index >= 0);
+        Assert.Equal("utf-8", info.ArgumentList[index + 1], ignoreCase: true);
+
+        Assert.NotNull(info.StandardOutputEncoding);
+        var output = info.StandardOutputEncoding.GetString("日本語 — Café\r\n"u8);
+        Assert.Equal("日本語 — Café", YtDlpDownloadService.ExtractTitle(output));
     }
 
     [Theory]

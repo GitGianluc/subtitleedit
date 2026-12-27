@@ -1,4 +1,4 @@
-﻿using Avalonia;
+using Avalonia;
 using Avalonia.Animation;
 using Avalonia.Animation.Easings;
 using Avalonia.Controls;
@@ -99,6 +99,9 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private bool _mpvPreviewFontBold;
     [ObservableProperty] private ObservableCollection<AlignmentItem> __mpvPreviewFontAlignments;
     [ObservableProperty] private AlignmentItem _mpvPreviewSelectedFontAlignment;
+    [ObservableProperty] private int _previewActorNameIndex;
+    [ObservableProperty] private int _previewActorNameSize;
+    [ObservableProperty] private int _previewActorColorsIndex;
     [ObservableProperty] private ObservableCollection<MpvJustifyDisplay> _mpvPreviewJustifyItems;
     [ObservableProperty] private MpvJustifyDisplay _mpvPreviewSelectedJustify;
     [ObservableProperty] private ObservableCollection<MpvDeinterlaceDisplay> _mpvDeinterlaceItems;
@@ -197,6 +200,7 @@ public partial class SettingsViewModel : ObservableObject
         : Se.Language.Options.Settings.GapRangeMs;
     [ObservableProperty] private bool _textBoxLimitNewLines;
     [ObservableProperty] private bool _textBoxAutoWrapWhileTyping;
+    [ObservableProperty] private bool _allowCtrlShiftToChangeTextDirection;
     [ObservableProperty] private bool _autoSave;
     [ObservableProperty] private bool _checkSubtitleFileChangedOutside;
     [ObservableProperty] private bool _confirmOverwriteSubtitleFileChangedOutside;
@@ -322,6 +326,7 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private bool _textBoxButtonShowUnderline;
     [ObservableProperty] private bool _textBoxButtonShowSplit;
     [ObservableProperty] private bool _textBoxButtonShowColor;
+    [ObservableProperty] private bool _textBoxButtonShowFont;
     [ObservableProperty] private bool _textBoxButtonShowRemoveFormatting;
     [ObservableProperty] private bool _textBoxButtonShowAiAssistant;
     [ObservableProperty] private bool _textBoxButtonShowRecordSpeech;
@@ -443,7 +448,11 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private string _selectedWaveformSingleClickActionType;
 
     [ObservableProperty] private ObservableCollection<string> _waveformDoubleClickActionTypes;
-    [ObservableProperty] private int _waveformJumpPositionIndex;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsWaveformJumpOffsetEnabled))]
+    private int _waveformJumpPositionIndex;
+    [ObservableProperty] private int _waveformJumpOffsetPercent;
+    public bool IsWaveformJumpOffsetEnabled => WaveformJumpPositionIndex == (int)WaveformJumpPosition.NearLeftEdge;
     [ObservableProperty] private string _selectedWaveformDoubleClickActionType;
 
     [ObservableProperty] private ObservableCollection<string> _waveformMouseWheelVideoPositionSteps;
@@ -985,6 +994,7 @@ public partial class SettingsViewModel : ObservableObject
         FrameModeSnapToVideoFrames = general.FrameModeSnapToVideoFrames;
         TextBoxLimitNewLines = general.SubtitleTextBoxLimitNewLines;
         TextBoxAutoWrapWhileTyping = general.SubtitleTextBoxAutoWrapWhileTyping;
+        AllowCtrlShiftToChangeTextDirection = general.AllowCtrlShiftToChangeTextDirection;
         NewEmptyDefaultMs = general.NewEmptyDefaultMs;
         TimeCodeUpDownStepMs = general.TimeCodeUpDownStepMs;
         MoveSelectedLinesStepMs = general.MoveSelectedLinesStepMs;
@@ -1148,6 +1158,7 @@ public partial class SettingsViewModel : ObservableObject
         TextBoxButtonShowUnderline = appearance.TextBoxShowButtonUnderline;
         TextBoxButtonShowSplit = appearance.TextBoxShowButtonSplit;
         TextBoxButtonShowColor = appearance.TextBoxShowButtonColor;
+        TextBoxButtonShowFont = appearance.TextBoxShowButtonFont;
         TextBoxButtonShowRemoveFormatting = appearance.TextBoxShowButtonRemoveFormatting;
         TextBoxButtonShowAiAssistant = appearance.TextBoxShowButtonAiAssistant;
         TextBoxButtonShowRecordSpeech = appearance.TextBoxShowButtonRecordSpeech;
@@ -1257,6 +1268,7 @@ public partial class SettingsViewModel : ObservableObject
 
         SelectedWaveformSingleClickActionType = MapWaveformSingleClickToTranslation(Se.Settings.Waveform.SingleClickAction);
         WaveformJumpPositionIndex = (int)Se.Settings.Waveform.JumpPosition;
+        WaveformJumpOffsetPercent = Se.Settings.Waveform.JumpOffsetPercent;
         SelectedWaveformDoubleClickActionType = MapWaveformDoubleClickToTranslation(Se.Settings.Waveform.DoubleClickAction);
 
         SelectedWaveformExtractAudioFormat = ExtractAudioFormatToLabel(Se.Settings.Waveform.ExtractAudioFormat);
@@ -1318,6 +1330,9 @@ public partial class SettingsViewModel : ObservableObject
         }
 
         MpvPreviewFontName = video.MpvPreviewFontName;
+        PreviewActorNameIndex = (int)video.PreviewActorName;
+        PreviewActorNameSize = video.PreviewActorNameSize;
+        PreviewActorColorsIndex = (int)video.PreviewActorColors;
         MpvPreviewFontSize = video.MpvPreviewFontSize;
         MpvPreviewFontBold = video.MpvPreviewFontBold;
         MpvPreviewMarginVertical = video.MpvPreviewMarginVertical;
@@ -1943,6 +1958,7 @@ public partial class SettingsViewModel : ObservableObject
         general.FrameModeSnapToVideoFrames = FrameModeSnapToVideoFrames;
         general.SubtitleTextBoxLimitNewLines = TextBoxLimitNewLines;
         general.SubtitleTextBoxAutoWrapWhileTyping = TextBoxAutoWrapWhileTyping;
+        general.AllowCtrlShiftToChangeTextDirection = AllowCtrlShiftToChangeTextDirection;
         general.NewEmptyDefaultMs = NewEmptyDefaultMs ?? general.NewEmptyDefaultMs;
         general.TimeCodeUpDownStepMs = TimeCodeUpDownStepMs ?? general.TimeCodeUpDownStepMs;
         general.MoveSelectedLinesStepMs = MoveSelectedLinesStepMs ?? general.MoveSelectedLinesStepMs;
@@ -2089,6 +2105,7 @@ public partial class SettingsViewModel : ObservableObject
         appearance.TextBoxShowButtonUnderline = TextBoxButtonShowUnderline;
         appearance.TextBoxShowButtonSplit = TextBoxButtonShowSplit;
         appearance.TextBoxShowButtonColor = TextBoxButtonShowColor;
+        appearance.TextBoxShowButtonFont = TextBoxButtonShowFont;
         appearance.TextBoxShowButtonRemoveFormatting = TextBoxButtonShowRemoveFormatting;
         appearance.TextBoxShowButtonAiAssistant = TextBoxButtonShowAiAssistant;
         appearance.TextBoxShowButtonRecordSpeech = TextBoxButtonShowRecordSpeech;
@@ -2198,6 +2215,7 @@ public partial class SettingsViewModel : ObservableObject
 
         Se.Settings.Waveform.SingleClickAction = MapWaveformSingleClickFromTranslation(SelectedWaveformSingleClickActionType);
         Se.Settings.Waveform.JumpPosition = (WaveformJumpPosition)WaveformJumpPositionIndex;
+        Se.Settings.Waveform.JumpOffsetPercent = WaveformJumpOffsetPercent;
         Se.Settings.Waveform.DoubleClickAction = MapWaveformDoubleClickFromTranslation(SelectedWaveformDoubleClickActionType);
 
         Se.Settings.Waveform.ExtractAudioFormat = ExtractAudioLabelToFormat(SelectedWaveformExtractAudioFormat);
@@ -2244,6 +2262,9 @@ public partial class SettingsViewModel : ObservableObject
         video.SecondarySubtitleRememberFile = RememberSecondarySubtitleFile;
 
         video.MpvPreviewFontName = MpvPreviewFontName;
+        video.PreviewActorName = (ActorNamePosition)PreviewActorNameIndex;
+        video.PreviewActorNameSize = PreviewActorNameSize;
+        video.PreviewActorColors = (ActorColorMode)PreviewActorColorsIndex;
         video.MpvPreviewFontSize = MpvPreviewFontSize;
         video.MpvPreviewFontBold = MpvPreviewFontBold;
         video.MpvPreviewMarginVertical = MpvPreviewMarginVertical;

@@ -169,6 +169,7 @@ using Nikse.SubtitleEdit.Features.Tools.SplitBreakLongLines;
 using Nikse.SubtitleEdit.Features.Tools.SplitSubtitle;
 using Nikse.SubtitleEdit.Features.Translate;
 using Nikse.SubtitleEdit.Features.Video.BackgroundMusic;
+using Nikse.SubtitleEdit.Features.Video.RemoveSwearWords;
 using Nikse.SubtitleEdit.Features.Video.BlankVideo;
 using Nikse.SubtitleEdit.Features.Video.BurnIn;
 using Nikse.SubtitleEdit.Features.Video.CutVideo;
@@ -1052,6 +1053,7 @@ public partial class MainViewModel :
     public MenuItem MenuItemAudioVisualizerMergeWithNext { get; set; }
     public MenuItem MenuItemAudioVisualizerSpeechToTextSelectedLines { get; set; }
     public MenuItem MenuItemAudioVisualizerSpeechToTextNewSelection { get; set; }
+    public MenuItem MenuItemAudioVisualizerVideoOcrNewSelection { get; set; }
     public MenuItem MenuItemAudioVisualizerExtractAudio { get; set; }
     public MenuItem MenuItemAudioVisualizerCloneVoice { get; set; }
     public MenuItem MenuItemAudioVisualizerCopy { get; set; }
@@ -1059,10 +1061,9 @@ public partial class MainViewModel :
     public ITextBoxWrapper EditTextBoxOriginal { get; set; }
     public ITextBoxWrapper EditTextBox { get; set; }
 
-    // The row holding the edit box (the text box section below the grid). Kept so a layout
-    // rebuild - Settings OK/Apply, layout switch, undock - can hand a height the user dragged
-    // the splitter to over to the new row instead of snapping back to the minimum (#15318).
     internal RowDefinition? EditSectionRow { get; set; }
+    // A measured height can be larger than the minimum, and a user can drag to the minimum.
+    internal double? PreferredEditSectionHeight { get; set; }
     public TimeCodeUpDown? EditBoxStartTimeUpDown { get; set; }
     public TimeCodeUpDown? EditBoxEndTimeUpDown { get; set; }
     public SecondsUpDown? EditBoxDurationUpDown { get; set; }
@@ -1191,6 +1192,7 @@ public partial class MainViewModel :
         MenuItemAudioVisualizerMergeWithNext = new MenuItem();
         MenuItemAudioVisualizerSpeechToTextSelectedLines = new MenuItem();
         MenuItemAudioVisualizerSpeechToTextNewSelection = new MenuItem();
+        MenuItemAudioVisualizerVideoOcrNewSelection = new MenuItem();
         MenuItemAudioVisualizerExtractAudio = new MenuItem();
         MenuItemAudioVisualizerCloneVoice = new MenuItem();
         MenuItemAudioVisualizerCopy = new MenuItem();
@@ -2173,10 +2175,7 @@ public partial class MainViewModel :
     /// <summary>
     /// Focus the edit box and select all of its text, so typing replaces the line. Mirrors
     /// <see cref="FocusEditTextBox(bool)"/> rather than calling it: the select-all has to happen
-    /// after its second, delayed Focus() call, not between the two. The grid selection was just
-    /// changed and the text-box binding may not have propagated yet (same situation as
-    /// <see cref="GoToNextLineCursorAtEnd"/>), so make sure the box shows the selected line's
-    /// text before selecting it.
+    /// after its second, delayed Focus() call, not between the two.
     /// </summary>
     private void FocusEditTextBoxAndSelectAll()
     {
@@ -2192,11 +2191,8 @@ public partial class MainViewModel :
             await Task.Delay(10);
             EditTextBox.Focus();
 
-            if (SubtitleGrid.SelectedItem is SubtitleLineViewModel subtitle && EditTextBox.Text != subtitle.Text)
-            {
-                EditTextBox.Text = subtitle.Text;
-            }
-
+            // The editor is two-way bound to SelectedSubtitle.Text. Copying text from
+            // a stale grid SelectedItem here overwrites the newly selected line (#18051).
             EditTextBox.SelectAll();
         });
     }
@@ -9208,10 +9204,12 @@ public partial class MainViewModel :
     /// </summary>
     private void EndToolApply(ToolApply toolApply, Action apply)
     {
+        var previousHeader = _subtitle.Header;
+        var previousRate = GetEbuFrameRateOverride();
         RunWithoutChangeDetection(apply);
 
         var changed = CountChangedRows(toolApply.Before);
-        if (changed > 0)
+        if (changed > 0 || previousHeader != _subtitle.Header || previousRate != GetEbuFrameRateOverride())
         {
             _undoRedoManager.Do(MakeUndoRedoObject(toolApply.Name));
         }
@@ -10485,14 +10483,14 @@ public partial class MainViewModel :
     }
 
     /// <summary>
-    /// A plugin that changes the EBU STL disk format code (ArteCheck sets STL30.01 → STL25.01 when it
+    /// Changing the EBU STL disk format code (ArteCheck sets STL30.01 → STL25.01 when it
     /// converts to 25 fps) changes the frame rate the file is saved in, so the toolbar frame rate
     /// follows - like opening an STL file does. Otherwise the grid kept showing, and frame mode kept
     /// snapping edits to, the old frame rate. A loaded video still wins.
     /// </summary>
-    private void FollowEbuHeaderFrameRate(string? oldHeader, string newHeader)
+    private void FollowEbuHeaderFrameRate(string? oldHeader, string? newHeader)
     {
-        if (SelectedSubtitleFormat is not Ebu || _mediaInfo != null || !Ebu.IsStlHeader(newHeader))
+        if (SelectedSubtitleFormat is not Ebu || _mediaInfo != null || newHeader == null || !Ebu.IsStlHeader(newHeader))
         {
             return;
         }
@@ -10503,7 +10501,7 @@ public partial class MainViewModel :
             return;
         }
 
-        var frameRate = new Ebu.EbuGeneralSubtitleInformation { DiskFormatCode = diskFormatCode }.FrameRate;
+        var frameRate = GetEbuFrameRateOverride() ?? new Ebu.EbuGeneralSubtitleInformation { DiskFormatCode = diskFormatCode }.FrameRate;
         if (Math.Abs(frameRate - Se.Settings.General.CurrentFrameRate) < 0.001)
         {
             return;
@@ -11732,12 +11730,22 @@ public partial class MainViewModel :
         // "continue spell check from current line?" prompt asked on the next run.
         _spellCheckSessionInProgress = !result.ScanCompleted;
 
+        // Additions are saved immediately, even when the user closes the dialog early.
+        if (result.WordListsChanged)
+        {
+            _spellCheckManager.ReloadWordLists();
+        }
+
         if (result.OkPressed)
         {
             // Let live spell check follow the dictionary used in the spell check window - and
             // repaint the grid, which otherwise keeps the words underlined by the old dictionary.
             _currentSpellCheckDictionary = result.SelectedDictionary;
             SetupLiveSpellCheck();
+        }
+        else if (result.WordListsChanged)
+        {
+            RefreshLiveSpellCheck();
         }
 
         // Show the summary when the run finished or when the user closed early after making
@@ -11922,34 +11930,7 @@ public partial class MainViewModel :
 
         if (result.OkPressed && !result.IsBatchMode)
         {
-            ResetSubtitle();
-
-            _subtitle = result.TranscribedSubtitle;
-
-            if (SelectedSubtitleFormat is AdvancedSubStationAlpha)
-            {
-                foreach (var p in _subtitle.Paragraphs)
-                {
-                    p.Text = AdvancedSubStationAlpha.FormatText(p.Text);
-                }
-            }
-
-            // The placeholder name is derived from the video, so honor the "Save as: append
-            // language code" setting right away - the title then matches what "Save as..."
-            // (and batch mode's "Add language code to file name") would produce (issue #14613).
-            var baseName = _videoFileName ?? "transcription";
-            var nameWithoutExtension = Path.Combine(Path.GetDirectoryName(baseName) ?? string.Empty, Path.GetFileNameWithoutExtension(baseName));
-            nameWithoutExtension = AppendLanguageCodeToFileName(nameWithoutExtension, _subtitle);
-            _subtitleFileName = nameWithoutExtension + SelectedSubtitleFormat.Extension;
-            _converted = true;
-
-            SetSubtitles(_subtitle);
-            SelectAndScrollToRow(0);
-            ShowStatus(string.Format(Se.Language.Main.TranscriptionCompletedWithXLines, _subtitle.Paragraphs.Count));
-
-            // The subtitle content (and so its language) just changed without a
-            // file open, so re-evaluate the live spell check dictionary.
-            SetupLiveSpellCheck();
+            UseTranscription(result.TranscribedSubtitle);
         }
         else if (result.OkPressed && result.IsBatchMode && result.BatchItems.Count == 1)
         {
@@ -11972,6 +11953,39 @@ public partial class MainViewModel :
                 }
             }
         }
+    }
+
+    /// <summary>Makes what speech-to-text heard in the open video the subtitle.</summary>
+    private void UseTranscription(Subtitle transcription)
+    {
+        ResetSubtitle();
+
+        _subtitle = transcription;
+
+        if (SelectedSubtitleFormat is AdvancedSubStationAlpha)
+        {
+            foreach (var p in _subtitle.Paragraphs)
+            {
+                p.Text = AdvancedSubStationAlpha.FormatText(p.Text);
+            }
+        }
+
+        // The placeholder name is derived from the video, so honor the "Save as: append
+        // language code" setting right away - the title then matches what "Save as..."
+        // (and batch mode's "Add language code to file name") would produce (issue #14613).
+        var baseName = _videoFileName ?? "transcription";
+        var nameWithoutExtension = Path.Combine(Path.GetDirectoryName(baseName) ?? string.Empty, Path.GetFileNameWithoutExtension(baseName));
+        nameWithoutExtension = AppendLanguageCodeToFileName(nameWithoutExtension, _subtitle);
+        _subtitleFileName = nameWithoutExtension + SelectedSubtitleFormat.Extension;
+        _converted = true;
+
+        SetSubtitles(_subtitle);
+        SelectAndScrollToRow(0);
+        ShowStatus(string.Format(Se.Language.Main.TranscriptionCompletedWithXLines, _subtitle.Paragraphs.Count));
+
+        // The subtitle content (and so its language) just changed without a
+        // file open, so re-evaluate the live spell check dictionary.
+        SetupLiveSpellCheck();
     }
 
     [RelayCommand]
@@ -14187,7 +14201,8 @@ public partial class MainViewModel :
     }
 
     /// <param name="onlyRows">The rows <paramref name="subtitle"/> was built from, or null for the whole grid.</param>
-    private async Task TextToSpeech(Subtitle subtitle, Subtitle? originalSubtitle, ISet<SubtitleLineViewModel>? onlyRows)
+    /// <param name="translateSpeechLanguage">Start ready to dub the video into this language.</param>
+    private async Task TextToSpeech(Subtitle subtitle, Subtitle? originalSubtitle, ISet<SubtitleLineViewModel>? onlyRows, string? translateSpeechLanguage = null)
     {
         var result = await ShowDialogAsync<TextToSpeechWindow, TextToSpeechViewModel>(vm =>
         {
@@ -14200,6 +14215,10 @@ public partial class MainViewModel :
             vm.Initialize(subtitle, SelectedSubtitleFormat,
                 _videoFileName ?? string.Empty, AudioPeaks, Path.GetTempPath(),
                 originalSubtitle);
+            if (!string.IsNullOrEmpty(translateSpeechLanguage))
+            {
+                vm.PrepareForTranslatedSpeech(translateSpeechLanguage, _audioTrack?.FfIndex ?? -1);
+            }
         });
 
         // OK is the consent to apply the session's subtitle changes; Cancel/Escape/title-bar
@@ -14256,6 +14275,111 @@ public partial class MainViewModel :
             WindowService.KeepTopmostWhileOwnerActive(window, Window);
             vm.Initialize(_videoFileName);
         });
+    }
+
+    [RelayCommand]
+    private async Task ShowVideoRemoveSwearWords()
+    {
+        if (Window == null)
+        {
+            return;
+        }
+
+        if (string.IsNullOrEmpty(_videoFileName))
+        {
+            ShowVideoNotLoadedMessage();
+            return;
+        }
+
+        if (!await RequireFfmpegOk())
+        {
+            return;
+        }
+
+        GetVideoPlayerControl()?.VideoPlayer.Pause();
+        await ShowDialogAsync<RemoveSwearWordsWindow, RemoveSwearWordsViewModel>(
+            vm => { vm.Initialize(_videoFileName, _audioTrack?.FfIndex ?? -1, AudioVisualizer); });
+    }
+
+    /// <summary>
+    /// Dubs the open video into another language: speech-to-text, auto-translate and text to speech
+    /// one after another, each in its own window. The subtitle is kept after each step, so a run that
+    /// was stopped goes on from the open subtitle.
+    /// </summary>
+    [RelayCommand]
+    private async Task ShowVideoTranslateSpeech()
+    {
+        if (Window == null)
+        {
+            return;
+        }
+
+        if (string.IsNullOrEmpty(_videoFileName))
+        {
+            ShowVideoNotLoadedMessage();
+            return;
+        }
+
+        if (!await RequireFfmpegOk())
+        {
+            return;
+        }
+
+        var l = Se.Language.Video.TranslateSpeech;
+        var isTranslated = ShowColumnOriginalText && Subtitles.Any(p => !p.IsReferenceOnly && !string.IsNullOrWhiteSpace(p.OriginalText));
+        var listen = IsEmpty;
+        if (!listen)
+        {
+            var answer = await MessageBox.Show(Window, l.Title, isTranslated ? l.UseOpenTranslationQuestion : l.UseOpenSubtitleQuestion,
+                MessageBoxButtons.Cancel, MessageBoxIcon.Question, l.UseOpenSubtitle, l.ListenToVideo);
+            if (answer != MessageBoxResult.Custom1 && answer != MessageBoxResult.Custom2)
+            {
+                return;
+            }
+
+            listen = answer == MessageBoxResult.Custom2;
+        }
+
+        // Asked first, so a "no" does not waste the transcription and the translation.
+        if (!await VoiceCloneConsentPrompt.EnsureAsync(TtsEngineCatalog.CreateVoiceCloningEngines()[0], Window,
+                () => ShowDialogAsync<VoiceCloneConsentWindow, VoiceCloneConsentViewModel>(_ => { })))
+        {
+            return;
+        }
+
+        GetVideoPlayerControl()?.VideoPlayer.Pause();
+        if (listen)
+        {
+            if (!await HasChangesContinue())
+            {
+                return;
+            }
+
+            var heard = await ShowDialogAsync<SpeechToTextWindow, SpeechToTextViewModel>(vm => { vm.Initialize(_videoFileName, _audioTrack?.FfIndex ?? -1); });
+            if (!heard.OkPressed || heard.IsBatchMode)
+            {
+                return;
+            }
+
+            if (heard.TranscribedSubtitle.Paragraphs.Count == 0)
+            {
+                await MessageBox.Show(Window, l.Title, l.NoSpeechFound, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            UseTranscription(heard.TranscribedSubtitle);
+            isTranslated = false;
+        }
+
+        var languageCode = isTranslated
+            ? LanguageAutoDetect.AutoDetectGoogleLanguageOrNull(GetUpdateSubtitle()) ?? Se.Settings.AutoTranslate.AutoTranslateLastTarget
+            : await AutoTranslateSubtitle(forDubbing: true);
+        if (string.IsNullOrEmpty(languageCode))
+        {
+            return;
+        }
+
+        await TextToSpeech(GetUpdateSubtitle(), GetUpdateSubtitleOriginal(), null, languageCode);
     }
 
     private Window? _remuxVideoWindow;
@@ -15268,8 +15392,44 @@ public partial class MainViewModel :
         var result = await ShowDialogAsync<ChangeFrameRateWindow, ChangeFrameRateViewModel>(vm => { vm.Initialize(_videoFileName, (double)(_mediaInfo?.FramesRate ?? 0), Se.Settings.General.CurrentFrameRate, _subtitleFileName); });
         if (result.OkPressed)
         {
-            EndToolApply(toolApply, () => ChangeFrameRateViewModel.ChangeFrameRate(Subtitles, result.SelectedFromFrameRate, result.SelectedToFrameRate));
+            EndToolApply(toolApply, () =>
+            {
+                ChangeFrameRateViewModel.ChangeFrameRate(Subtitles, result.SelectedFromFrameRate, result.SelectedToFrameRate);
+                if (SelectedSubtitleFormat is Ebu && result.SelectedFromFrameRate != result.SelectedToFrameRate)
+                {
+                    UpdateEbuFrameRate(result.SelectedToFrameRate);
+                }
+            });
         }
+    }
+
+    // A rate chosen in EBU properties can differ from the disk code and is stored outside
+    // the header. Keep it with the undo snapshot, including when only the override changes.
+    private double? GetEbuFrameRateOverride()
+    {
+        return Ebu.EbuUiHelper is UiEbuSaveHelper helper &&
+               helper.TryGetFrameRate(_subtitle.Header, out var rate) ? rate : null;
+    }
+
+    private void UpdateEbuFrameRate(double target)
+    {
+        var header = _subtitle.Header;
+        // Only write codes that Ebu.FrameRate reads back as the requested rate. In particular,
+        // STL23 and STL29 mean 23 and 29, not 23.976 and 29.97.
+        if (!Ebu.IsStlHeader(header) || target is not (23 or 24 or 25 or 29 or 30 or 35 or 48 or 50 or 60))
+        {
+            return;
+        }
+
+        // Ebu.Save takes both the declaration and the timecode frame fields from the GSI.
+        var code = FormattableString.Invariant($"STL{target:00}.01");
+        _subtitle.Header = header[..3] + code + header[11..];
+        if (Ebu.EbuUiHelper is UiEbuSaveHelper helper && helper.TryGetFrameRate(_subtitle.Header, out _))
+        {
+            helper.SetFrameRate(null, 0);
+        }
+
+        FollowEbuHeaderFrameRate(null, _subtitle.Header);
     }
 
     [RelayCommand]
@@ -15461,18 +15621,29 @@ public partial class MainViewModel :
             return;
         }
 
-        var result = await ShowDialogAsync<AutoTranslateWindow, AutoTranslateViewModel>(vm => { vm.Initialize(GetUpdateSubtitle()); });
+        await AutoTranslateSubtitle();
+    }
+
+    /// <summary>Opens auto-translate for the whole subtitle and takes over the translation.</summary>
+    /// <returns>The code of the language it was translated into; null when it was not.</returns>
+    private async Task<string?> AutoTranslateSubtitle(bool forDubbing = false)
+    {
+        var result = await ShowDialogAsync<AutoTranslateWindow, AutoTranslateViewModel>(vm =>
+        {
+            vm.ForDubbing = forDubbing;
+            vm.Initialize(GetUpdateSubtitle());
+        });
 
         if (!result.OkPressed)
         {
-            return;
+            return null;
         }
 
         // OK can be enabled after a run that returned only blank text. Leave every subtitle,
         // reference row, file name and language setting untouched.
         if (!result.HasUsableTranslation)
         {
-            return;
+            return null;
         }
 
         var wasOldTranslationChanged = _changeSubtitleHash != GetFastHash();
@@ -15509,6 +15680,7 @@ public partial class MainViewModel :
 
         OnSubtitleLanguageChanged();
         SwitchToTranslationOfCurrentRows(result.SelectedTargetLanguage?.TwoLetterIsoLanguageName, wasOldTranslationChanged);
+        return result.SelectedTargetLanguage?.TwoLetterIsoLanguageName ?? string.Empty;
     }
 
     /// <summary>
@@ -16752,6 +16924,9 @@ public partial class MainViewModel :
             // An import or a reset brought its own column widths - don't let the rebuild below
             // carry the on-screen ones over them (#17217).
             SubtitleGridColumnManager = null;
+            // Undocked controls rebuild asynchronously without the docked grid restore below.
+            var height = Se.Settings.Appearance.CurrentLayoutPositions.EditSectionHeight;
+            PreferredEditSectionHeight = height > 0 && double.IsFinite(height) ? height : null;
         }
 
         if (AreVideoControlsUndocked)
@@ -20090,12 +20265,15 @@ public partial class MainViewModel :
         // then cut off the last characters again (#16015).
         var editTextBox = selectedItems.Count == 1 ? GetFocusedTextBoxWrapper() ?? EditTextBox : null;
         var reselectAll = TextBoxSurroundToggler.IsWholeTextSelected(editTextBox);
+        var wrapEdit = editTextBox is { IsReadOnly: false } && (editTextBox.IsFocused || reselectAll);
 
         var newTexts = TextBoxSurroundToggler.ApplyToTexts(
             behavior, scope, surroundLeft, selectedItems.Select(p => p.Text), surroundRight);
         for (var i = 0; i < selectedItems.Count; i++)
         {
-            selectedItems[i].Text = newTexts[i];
+            selectedItems[i].Text = wrapEdit
+                ? TextBoxAutoWrap.WrapAfterSurround(selectedItems[i].Text, newTexts[i], out _)
+                : newTexts[i];
         }
 
         if (reselectAll)
@@ -21250,7 +21428,7 @@ public partial class MainViewModel :
                 Se.Settings.Appearance.RightToLeft = !Se.Settings.Appearance.RightToLeft;
                 IsRightToLeftEnabled = Se.Settings.Appearance.RightToLeft;
                 RightToLeftHelper.SetRightToLeftForDataGridAndText(Window);
-                RightToLeftHelper.RefreshDataGridBindings(SubtitleGrid, Subtitles, SelectedSubtitle);
+                RightToLeftHelper.RefreshDataGridBindings(SubtitleGrid);
                 RefreshVideoPreviewAfterRightToLeftChange();
                 return;
             }
@@ -21393,7 +21571,7 @@ public partial class MainViewModel :
             // (SetLayout only re-applies it for right to left), so the list is never
             // left in the previous direction when switching back to left to right.
             RightToLeftHelper.SetRightToLeftForDataGridAndText(Window);
-            RightToLeftHelper.RefreshDataGridBindings(SubtitleGrid, Subtitles, SelectedSubtitle);
+            RightToLeftHelper.RefreshDataGridBindings(SubtitleGrid);
 
             // Reopen the video into the freshly built player and restore the position
             // the user was at. This is now the only reopen (the rebuild skipped its
@@ -23118,10 +23296,19 @@ public partial class MainViewModel :
     }
 
     [RelayCommand]
-    private async Task TextBoxFontName()
+    private Task TextBoxFontName() => TextBoxFontNameForTarget(GetFormattingTextBox());
+
+    internal void TextBoxFontSizeForTarget(ITextBoxWrapper tb, int size)
     {
-        var tb = GetFormattingTextBox();
-        if (tb == null || tb.Text == null)
+        var start = Math.Min(tb.SelectionStart, tb.SelectionEnd);
+        var length = Math.Abs(tb.SelectionEnd - tb.SelectionStart);
+        tb.Text = FontTagHelper.ApplyFontSizeTag(tb.Text ?? string.Empty, start, length, size, SelectedSubtitleFormat is AdvancedSubStationAlpha);
+        tb.Focus();
+    }
+
+    internal async Task TextBoxFontNameForTarget(ITextBoxWrapper? tb)
+    {
+        if (tb == null || tb.IsReadOnly || tb.Text is not { } text)
         {
             return;
         }
@@ -23133,27 +23320,28 @@ public partial class MainViewModel :
         var result =
             await ShowDialogAsync<PickFontNameWindow, PickFontNameViewModel>(vm => { vm.Initialize(); });
 
-        if (!result.OkPressed || result.SelectedFontName == null)
+        if (!result.OkPressed || result.SelectedFontName == null || tb.IsReadOnly || tb.Text != text)
         {
             return;
         }
 
         var isAssa = SelectedSubtitleFormat is AdvancedSubStationAlpha;
-        if (selectionLength == 0 || selectionLength == tb.Text.Length)
+        if (selectionLength == 0 || selectionLength == text.Length)
         {
-            tb.Text = _fontNameService.SetFontName(tb.Text, result.SelectedFontName, isAssa);
+            var cleaned = FontTagHelper.StripFontNameTags(text, isAssa);
+            tb.Text = _fontNameService.SetFontName(cleaned, result.SelectedFontName, isAssa);
         }
         else
         {
-            var selectedText = tb.Text.Substring(selectionStart, selectionLength);
+            var selectedText = FontTagHelper.StripFontNameTags(text.Substring(selectionStart, selectionLength), isAssa);
             selectedText = _fontNameService.SetFontName(selectedText, result.SelectedFontName, isAssa);
 
             if (isAssa)
             {
-                selectedText += "{\\fn}"; // reset to style font name after the selection
+                selectedText += FontTagHelper.RestoreAss(text[..selectionEnd], false);
             }
 
-            tb.Text = tb.Text
+            tb.Text = text
                 .Remove(selectionStart, selectionLength)
                 .Insert(selectionStart, selectedText);
 
@@ -23293,6 +23481,74 @@ public partial class MainViewModel :
         _updateAudioVisualizer = true;
 
         await SpeechToTextSelectedLines();
+    }
+
+    /// <summary>
+    /// OCRs burned-in text in the waveform selection and adds the lines to the current subtitle
+    /// (#18027). The selection stays when the dialog is canceled, so it can be tried again.
+    /// </summary>
+    [RelayCommand]
+    private async Task WaveformVideoOcrNewSelection()
+    {
+        var selection = AudioVisualizer?.NewSelectionParagraph;
+        var videoFileName = _videoFileName;
+        if (Window == null || selection == null || string.IsNullOrEmpty(videoFileName) || !File.Exists(videoFileName))
+        {
+            return;
+        }
+
+        var ffmpegOk = await RequireFfmpegOk();
+        if (!ffmpegOk)
+        {
+            return;
+        }
+
+        var range = new VideoOcrTimeRange(
+            ToVideoSeconds(selection.StartTime.TotalSeconds),
+            ToVideoSeconds(selection.EndTime.TotalSeconds));
+        var toolApply = BeginToolApply(Se.Language.Waveform.VideoOcrNewSelectionDotDotDot);
+        var result = await ShowDialogAsync<VideoOcrWindow, VideoOcrViewModel>(vm => { vm.InitializeForInsert(videoFileName, range); });
+        if (!result.OkPressed || result.ResultSubtitle.Paragraphs.Count == 0)
+        {
+            return;
+        }
+
+        if (AudioVisualizer != null)
+        {
+            AudioVisualizer.NewSelectionParagraph = null;
+        }
+
+        EndToolApply(toolApply, () => InsertVideoOcrLines(result.ResultSubtitle));
+    }
+
+    /// <summary>Adds OCR lines, timed on the video's clock, between the existing lines.</summary>
+    internal void InsertVideoOcrLines(Subtitle ocrSubtitle)
+    {
+        // With SMPTE timing the rows run 1.001 slower than the video - see ToVideoSeconds.
+        var rowTimeFactor = IsSmpteTimingEnabled ? 1.0 / SmptePreviewStretch.Factor : 1.0;
+        SubtitleLineViewModel? first = null;
+        foreach (var p in ocrSubtitle.Paragraphs)
+        {
+            var line = new SubtitleLineViewModel(p, SelectedSubtitleFormat)
+            {
+                StartTime = TimeSpanExtensions.FromMillisecondsWholeMilliseconds(p.StartTime.TotalMilliseconds * rowTimeFactor),
+                EndTime = TimeSpanExtensions.FromMillisecondsWholeMilliseconds(p.EndTime.TotalMilliseconds * rowTimeFactor),
+            };
+            if (SelectedSubtitleFormat is AdvancedSubStationAlpha)
+            {
+                line.Text = AdvancedSubStationAlpha.FormatText(line.Text);
+            }
+
+            var index = _insertService.InsertInCorrectPosition(Subtitles, line);
+            SetDefaultAssaStyleForNewParagraph(line, index);
+            first ??= line;
+        }
+
+        Renumber();
+        if (first != null)
+        {
+            SelectAndScrollToSubtitle(first);
+        }
     }
 
     [RelayCommand]
@@ -24088,21 +24344,7 @@ public partial class MainViewModel :
         Se.Settings.Waveform.ToolbarItems = result.ResultToolbarItems;
         Se.SaveSettings();
 
-        // Rebuild the layout so the waveform toolbar reflects the new item set/order (the toolbar
-        // is built once in InitWaveform.MakeWaveform, with no incremental update path). While the
-        // video controls are undocked, re-run the undock flow instead of SetLayout: SetLayout
-        // rebuilds docked video/waveform panels in the main window alongside the still-open
-        // undocked windows (#12520), whereas the undock flow recreates the undocked windows (with
-        // the new toolbar) and keeps the main window on the video-less layout - same handling as
-        // the Options/Settings close path.
-        if (AreVideoControlsUndocked)
-        {
-            UndockControls(_undockMode);
-        }
-        else
-        {
-            SetLayout(Se.Settings.General.LayoutNumber);
-        }
+        RebuildLayoutPreservingPositions();
     }
 
 
@@ -26724,6 +26966,7 @@ public partial class MainViewModel :
         {
             SelectedEncodingDisplayName = SelectedEncoding.DisplayName,
             SubtitleHeader = _subtitle.Header,
+            EbuFrameRateOverride = GetEbuFrameRateOverride(),
             SubtitleFooter = _subtitle.Footer,
             SubtitleFileNameOriginal = _subtitleFileNameOriginal,
             SubtitleHeaderOriginal = _subtitleOriginal?.Header,
@@ -26768,7 +27011,15 @@ public partial class MainViewModel :
             }
         }
 
+        var previousHeader = _subtitle.Header;
+        var previousRate = GetEbuFrameRateOverride();
         _subtitle.Header = undoRedoObject.SubtitleHeader;
+        if (Ebu.EbuUiHelper is UiEbuSaveHelper helper && GetEbuFrameRateOverride() != undoRedoObject.EbuFrameRateOverride)
+        {
+            helper.SetFrameRate(_subtitle.Header, undoRedoObject.EbuFrameRateOverride ?? 0);
+        }
+
+        FollowEbuHeaderFrameRate(previousRate == undoRedoObject.EbuFrameRateOverride ? previousHeader : null, _subtitle.Header);
         _subtitle.Footer = undoRedoObject.SubtitleFooter;
 
         // Restore the original-subtitle file-level state too - the undo hash covers it,
@@ -31875,23 +32126,39 @@ public partial class MainViewModel :
         });
     }
 
-    /// <summary>
-    /// Opens the startup files handed over via <see cref="Program.PendingFileToOpen"/> /
-    /// <see cref="Program.PendingVideoToOpen"/> (CLI arguments, or a macOS File activation
-    /// from a Finder launch) into this window, restoring the saved layout first.
-    /// </summary>
-    private async Task OpenPendingStartupFilesAsync()
+    // A late Finder activation can follow an empty startup. Share the restore so it cannot
+    // undock twice or replace a splitter position the user has already changed.
+    private Task<bool>? _startupRestore;
+
+    private Task<bool> RestoreStartupLayoutAsync(bool reopeningRecent = false) =>
+        _startupRestore ??= RestoreStartupLayoutCoreAsync(reopeningRecent);
+
+    private async Task<bool> RestoreStartupLayoutCoreAsync(bool reopeningRecent)
     {
         await _startupLayoutReady.Task;
-        if (Se.Settings.General.RememberPositionAndSize)
+        if (!Se.Settings.General.RememberPositionAndSize)
         {
-            if (Se.Settings.General.UndockVideoControls)
-            {
-                UndockControls(GetSavedUndockMode());
-            }
-
-            InitLayout.RestoreLayoutPositions(Se.Settings.Appearance.CurrentLayoutPositions, ContentGrid.Children.FirstOrDefault() as Grid);
+            return false;
         }
+
+        var selfOpenUndocked = false;
+        if (Se.Settings.General.UndockVideoControls)
+        {
+            var mode = GetSavedUndockMode();
+            // Normally SubtitleOpen loads the video, waveform and audio track together.
+            selfOpenUndocked = reopeningRecent && UndockModeHelper.IsVideoUndocked(mode) && !Se.Settings.Video.AutoOpen;
+            UndockControls(mode, openVideoInUndockedWindow: !reopeningRecent || selfOpenUndocked);
+            // UndockControls posts a rebuild. Restore against the replacement grid.
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+        }
+
+        InitLayout.RestoreLayoutPositions(Se.Settings.Appearance.CurrentLayoutPositions, ContentGrid.Children.FirstOrDefault() as Grid);
+        return selfOpenUndocked;
+    }
+
+    private async Task OpenPendingStartupFilesAsync()
+    {
+        await RestoreStartupLayoutAsync();
 
         var hasCliVideo = !string.IsNullOrEmpty(Program.PendingVideoToOpen);
         if (!string.IsNullOrEmpty(Program.PendingFileToOpen))
@@ -32061,29 +32328,7 @@ public partial class MainViewModel :
                             _videoFileName = first.VideoFileName;
                         }
 
-                        if (Se.Settings.General.RememberPositionAndSize)
-                        {
-                            if (Se.Settings.General.UndockVideoControls)
-                            {
-                                // Let SubtitleOpen open the video the normal way, also when the video
-                                // is undocked: VideoOpenFile is what loads the waveform, spectrogram
-                                // and audio track. Leaving that to the undocked window's own open
-                                // started with an empty waveform until docked and undocked again.
-                                // Only with AutoOpen off (SubtitleOpen opens no video) does the
-                                // undocked window still open the video itself, as before.
-                                var undockMode = GetSavedUndockMode();
-                                var selfOpenUndocked = UndockModeHelper.IsVideoUndocked(undockMode) && !Se.Settings.Video.AutoOpen;
-                                UndockControls(undockMode, openVideoInUndockedWindow: selfOpenUndocked);
-                                skipLoadVideo |= selfOpenUndocked;
-
-                                // UndockControls builds the windows in a dispatcher post; let it run
-                                // first, or VideoOpenFile could still find the docked player that
-                                // post is about to dispose.
-                                await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-                            }
-
-                            InitLayout.RestoreLayoutPositions(Se.Settings.Appearance.CurrentLayoutPositions, ContentGrid.Children.FirstOrDefault() as Grid);
-                        }
+                        skipLoadVideo |= await RestoreStartupLayoutAsync(reopeningRecent: true);
 
                         await SubtitleOpen(first.SubtitleFileName, first.VideoFileName, first.SelectedLine, null, skipLoadVideo, first.AudioTrack, first.VideoOffsetInMs);
 
@@ -32104,43 +32349,22 @@ public partial class MainViewModel :
             }
             else
             {
-                if (Se.Settings.General.RememberPositionAndSize)
-                {
-                    Dispatcher.UIThread.Post(void () =>
-                    {
-                        UiUtil.RestoreWindowPosition(Window);
-                        if (Se.Settings.General.UndockVideoControls)
-                        {
-                            UndockControls(GetSavedUndockMode());
-                        }
-
-                        InitLayout.RestoreLayoutPositions(Se.Settings.Appearance.CurrentLayoutPositions, ContentGrid.Children.FirstOrDefault() as Grid);
-                    });
-                }
-
                 Se.Settings.File.RecentFiles = Se.Settings.File.RecentFiles
                     .Where(p => File.Exists(p.SubtitleFileName))
                     .ToList();
 
-                PostDeferredStartupActivationCheck();
+                StartWithoutFile();
             }
         }
         else
         {
-            if (Se.Settings.General.RememberPositionAndSize)
-            {
-                Dispatcher.UIThread.Post(void () =>
-                {
-                    UiUtil.RestoreWindowPosition(Window);
-                    if (Se.Settings.General.UndockVideoControls)
-                    {
-                        UndockControls(GetSavedUndockMode());
-                    }
+            StartWithoutFile();
+        }
 
-                    InitLayout.RestoreLayoutPositions(Se.Settings.Appearance.CurrentLayoutPositions, ContentGrid.Children.FirstOrDefault() as Grid);
-                }, DispatcherPriority.Loaded);
-            }
-
+        void StartWithoutFile()
+        {
+            // MainWindowFactory already restored the window bounds for the primary window.
+            Dispatcher.UIThread.Post(async void () => await RestoreStartupLayoutAsync(), DispatcherPriority.Loaded);
             PostDeferredStartupActivationCheck();
         }
 
@@ -33956,6 +34180,11 @@ public partial class MainViewModel :
             hash = hash * 23 + (_subtitleFileNameOriginal?.GetHashCode() ?? 0);
             hash = hash * 23 + (SelectedEncoding.DisplayName?.GetHashCode() ?? 0);
             hash = hash * 23 + (_subtitle.Header is { } header ? string.GetHashCode(header.AsSpan().Trim()) : 0);
+            if (GetEbuFrameRateOverride() is { } ebuRate)
+            {
+                hash = hash * 23 + ebuRate.GetHashCode();
+            }
+
             hash = hash * 23 + (_subtitle.Footer is { } footer ? string.GetHashCode(footer.AsSpan().Trim()) : 0);
 
             _subtitleOriginal ??= new Subtitle();
@@ -34028,6 +34257,11 @@ public partial class MainViewModel :
             hash = hash * 23 + (_subtitleFileName?.GetHashCode() ?? 0);
             hash = hash * 23 + (SelectedEncoding.DisplayName?.GetHashCode() ?? 0);
             hash = hash * 23 + (_subtitle.Header is { } header ? string.GetHashCode(header.AsSpan().Trim()) : 0);
+            if (GetEbuFrameRateOverride() is { } ebuRate)
+            {
+                hash = hash * 23 + ebuRate.GetHashCode();
+            }
+
             hash = hash * 23 + (_subtitle.Footer is { } footer ? string.GetHashCode(footer.AsSpan().Trim()) : 0);
 
             var count = Subtitles.Count;
@@ -37518,6 +37752,8 @@ public partial class MainViewModel :
             _subtitleMarksDirty = true;
         }
         else if (e.PropertyName is nameof(SubtitleLineViewModel.Text)
+            or nameof(SubtitleLineViewModel.Actor)
+            or nameof(SubtitleLineViewModel.Style)
             or nameof(SubtitleLineViewModel.EndTime)
             or nameof(SubtitleLineViewModel.MarginV))
         {
@@ -39178,6 +39414,7 @@ public partial class MainViewModel :
                 UseShellExecute = false,
                 CreateNoWindow = true,
                 RedirectStandardOutput = true,
+                StandardErrorEncoding = Encoding.UTF8,
                 RedirectStandardError = true
             };
 
@@ -39592,7 +39829,7 @@ public partial class MainViewModel :
             if (seconds <= AudioVisualizer.StartPositionSeconds ||
                 seconds + 0.2 >= AudioVisualizer.EndPositionSeconds)
             {
-                AudioVisualizer.CenterOnPosition(selectedItem);
+                AudioVisualizer.CenterOnPosition(selectedItem, seconds);
                 _updateAudioVisualizer = true;
             }
         }
@@ -40114,6 +40351,7 @@ public partial class MainViewModel :
         MenuItemAudioVisualizerMergeWithNext.IsVisible = false;
         MenuItemAudioVisualizerSpeechToTextSelectedLines.IsVisible = false;
         MenuItemAudioVisualizerSpeechToTextNewSelection.IsVisible = false;
+        MenuItemAudioVisualizerVideoOcrNewSelection.IsVisible = false;
         MenuItemAudioVisualizerExtractAudio.IsVisible = false;
         MenuItemAudioVisualizerCloneVoice.IsVisible = false;
         MenuItemAudioVisualizerCopy.IsVisible = false;
@@ -40127,6 +40365,8 @@ public partial class MainViewModel :
             MenuItemAudioVisualizerInsertNewSelection.IsVisible = true;
             MenuItemAudioVisualizerPasteNewSelection.IsVisible = true;
             MenuItemAudioVisualizerSpeechToTextNewSelection.IsVisible = !string.IsNullOrEmpty(_videoFileName);
+            // Frame extraction needs a local file, not a URL.
+            MenuItemAudioVisualizerVideoOcrNewSelection.IsVisible = File.Exists(_videoFileName);
             return;
         }
 

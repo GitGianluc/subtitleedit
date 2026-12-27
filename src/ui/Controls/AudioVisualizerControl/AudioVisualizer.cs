@@ -83,6 +83,9 @@ public partial class AudioVisualizer : Control
     [GeneratedStyledProperty]
     public partial bool DrawGridLines { get; set; }
 
+    /// <summary>False where the blocks are not subtitle lines, so number, duration and CPS mean nothing.</summary>
+    public bool ShowParagraphFooter { get; set; } = true;
+
     [GeneratedStyledProperty]
     public partial bool IsReadOnly { get; set; }
 
@@ -1026,15 +1029,17 @@ public partial class AudioVisualizer : Control
 
         // Wheel, slider and shortcuts all change ZoomFactor. While paused the cursor
         // timer only recenters on a seek, so adjust the view here without seeking.
-        if (change.Property != ZoomFactorProperty || GetIsVideoPlaying == null ||
-            !Se.Settings.Waveform.CenterVideoPosition || WavePeaks == null ||
+        // Main waveform only (GetIsVideoPlaying is set): the linked waveforms in other windows
+        // mirror each other's start position and zoom, and must not move the view themselves.
+        if (change.Property != ZoomFactorProperty || GetIsVideoPlaying == null || WavePeaks == null ||
             WavePeaks.SampleRate <= 0 || Bounds.Width <= 0 || ZoomFactor <= 0)
         {
             return;
         }
 
         // A deliberate zoom can recenter immediately after a drag ends.
-        if (GetIsVideoPlaying() || (Se.Settings.Waveform.CenterVideoPositionAlsoWhenPaused && !_pointerDragActive))
+        if (Se.Settings.Waveform.CenterVideoPosition &&
+            (GetIsVideoPlaying() || (Se.Settings.Waveform.CenterVideoPositionAlsoWhenPaused && !_pointerDragActive)))
         {
             CenterOnPosition(CurrentVideoPositionSeconds);
         }
@@ -4767,7 +4772,7 @@ public partial class AudioVisualizer : Control
     private void DrawParagraphFooter(DrawingContext context, SubtitleLineViewModel paragraph,
         double currentRegionLeft, double currentRegionWidth, ref RenderContext renderCtx)
     {
-        if (!Se.Settings.Waveform.WaveformShowNumberAndDuration && !Se.Settings.Waveform.WaveformShowCps)
+        if (!ShowParagraphFooter || (!Se.Settings.Waveform.WaveformShowNumberAndDuration && !Se.Settings.Waveform.WaveformShowCps))
         {
             return;
         }
@@ -6027,9 +6032,8 @@ public partial class AudioVisualizer : Control
         switch (mode)
         {
             case WaveformJumpPosition.NearLeftEdge:
-                // Keep the seek point 7% from the left edge at any zoom level.
                 var visibleSeconds = EndPositionSeconds - StartPositionSeconds;
-                StartPositionSeconds = seconds - visibleSeconds * 0.07;
+                StartPositionSeconds = seconds - visibleSeconds * (Se.Settings.Waveform.JumpOffsetPercent / 100.0);
                 break;
             case WaveformJumpPosition.CenterSubtitle:
                 CenterOnPosition(line);
@@ -6068,15 +6072,29 @@ public partial class AudioVisualizer : Control
         StartPositionSeconds = Math.Max(0, position - halfWidthInSeconds);
     }
 
-    internal void CenterOnPosition(SubtitleLineViewModel line)
+    internal void CenterOnPosition(SubtitleLineViewModel line, double? seekSeconds = null)
     {
         if (WavePeaks == null)
         {
             return;
         }
 
-        var halfWidthInSeconds = (Bounds.Width / 2.0) / (WavePeaks.SampleRate * ZoomFactor) - (line.Duration.TotalSeconds / 2.0);
-        StartPositionSeconds = Math.Max(0, line.StartTime.TotalSeconds - halfWidthInSeconds);
+        var visibleSeconds = Bounds.Width / (WavePeaks.SampleRate * ZoomFactor);
+        var spaceSeconds = visibleSeconds - line.Duration.TotalSeconds;
+
+        // Centering a line that does not fit would push its start out of view on the left, so show
+        // the start near the left edge instead (#17826).
+        const double edgeMargin = 0.07;
+        var leftSpaceSeconds = spaceSeconds > 0 ? spaceSeconds / 2.0 : visibleSeconds * edgeMargin;
+        var start = line.StartTime.TotalSeconds - leftSpaceSeconds;
+        // Next/previous time code can seek to the end of the cue. Leave the same margin
+        // on the right when the start and the seek point cannot both fit.
+        if (spaceSeconds <= 0 && seekSeconds is { } target && target >= start + visibleSeconds)
+        {
+            start = target - visibleSeconds * (1 - edgeMargin);
+        }
+
+        StartPositionSeconds = Math.Max(0, start);
     }
 
     internal void SetDisplayMode(WaveformDisplayMode displayMode)

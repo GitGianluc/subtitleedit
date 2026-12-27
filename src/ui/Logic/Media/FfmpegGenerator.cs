@@ -47,6 +47,7 @@ public class FfmpegGenerator
         if (dataReceivedHandler != null)
         {
             processMakeVideo.StartInfo.RedirectStandardOutput = true;
+            processMakeVideo.StartInfo.StandardErrorEncoding = Encoding.UTF8;
             processMakeVideo.StartInfo.RedirectStandardError = true;
             processMakeVideo.OutputDataReceived += dataReceivedHandler;
             processMakeVideo.ErrorDataReceived += dataReceivedHandler;
@@ -684,6 +685,7 @@ public class FfmpegGenerator
                 Arguments = arguments,
                 UseShellExecute = false,
                 CreateNoWindow = true,
+                StandardErrorEncoding = Encoding.UTF8,
                 RedirectStandardError = true,
             }
         };
@@ -1276,7 +1278,7 @@ public class FfmpegGenerator
     /// <summary>
     /// Add audio track to video with ducking - reduce original audio volume and mix with TTS audio.
     /// </summary>
-    public static Process AddAudioTrackWithDucking(string inputFileName, string audioFileName, string outputFileName, string audioEncoding, bool? stereo, int originalVolumePercent, DataReceivedEventHandler? dataReceivedHandler = null)
+    public static Process AddAudioTrackWithDucking(string inputFileName, string audioFileName, string outputFileName, string audioEncoding, bool? stereo, int originalVolumePercent, DataReceivedEventHandler? dataReceivedHandler = null, int audioTrackFfIndex = -1)
     {
         // "copy" cannot work here: the audio stream is fed from the amix filtergraph, and ffmpeg
         // hard-errors on stream-copy from a complex filter. Fall back to the container's default
@@ -1295,7 +1297,7 @@ public class FfmpegGenerator
             StartInfo =
             {
                 FileName = GetFfmpegLocation(),
-                Arguments = $"-nostdin -y {GeneratePtsForVideoCopy}-i \"{inputFileName}\" -i \"{audioFileName}\" -filter_complex \"[0:a]volume={volumeFactor}[orig];[orig][1:a]amix=inputs=2:duration=longest:normalize=0[aout]\" -map 0:v:0 -map \"[aout]\" -c:v copy {audioEncodingString}{stereoString}\"{outputFileName}\"",
+                Arguments = $"-nostdin -y {GeneratePtsForVideoCopy}-i \"{inputFileName}\" -i \"{audioFileName}\" -filter_complex \"[{(audioTrackFfIndex >= 0 ? $"0:{audioTrackFfIndex}" : "0:a")}]volume={volumeFactor}[orig];[orig][1:a]amix=inputs=2:duration=longest:normalize=0[aout]\" -map 0:v:0 -map \"[aout]\" -c:v copy {audioEncodingString}{stereoString}\"{outputFileName}\"",
                 UseShellExecute = false,
                 CreateNoWindow = true
             }
@@ -1310,14 +1312,14 @@ public class FfmpegGenerator
     /// Extracts the first audio track as the 44.1 kHz stereo wav the source separation works in,
     /// so the separated background keeps the full quality of the original sound.
     /// </summary>
-    public static Process ExtractAudioForSeparation(string inputFileName, string outputWaveFileName, DataReceivedEventHandler? dataReceivedHandler = null)
+    public static Process ExtractAudioForSeparation(string inputFileName, string outputWaveFileName, int audioTrackFfIndex = -1, DataReceivedEventHandler? dataReceivedHandler = null)
     {
         var process = new Process
         {
             StartInfo =
             {
                 FileName = GetFfmpegLocation(),
-                Arguments = $"-nostdin -y -i \"{inputFileName}\" -vn -map 0:a:0 -ar 44100 -ac 2 \"{outputWaveFileName}\"",
+                Arguments = $"-nostdin -y -i \"{inputFileName}\" -vn -map {(audioTrackFfIndex >= 0 ? $"0:{audioTrackFfIndex}" : "0:a:0")} -ar 44100 -ac 2 \"{outputWaveFileName}\"",
                 UseShellExecute = false,
                 CreateNoWindow = true
             }
@@ -1748,6 +1750,7 @@ public class FfmpegGenerator
                 FileName = GetFfmpegLocation(),
                 Arguments = parameters,
                 UseShellExecute = false,
+                StandardErrorEncoding = Encoding.UTF8,
                 RedirectStandardError = true,
                 RedirectStandardOutput = true,
                 CreateNoWindow = true,
@@ -1805,6 +1808,7 @@ public class FfmpegGenerator
                 // pegged for as long as the video plays, from the moment the dialog opened.
                 Arguments = $"-skip_frame nokey -i \"{inputVideoFileName}\" -an -sn -dn -vf select='eq(pict_type\\,I)',showinfo -f null -",
                 UseShellExecute = false,
+                StandardErrorEncoding = Encoding.UTF8,
                 RedirectStandardError = true,
                 RedirectStandardOutput = false,
                 CreateNoWindow = true,

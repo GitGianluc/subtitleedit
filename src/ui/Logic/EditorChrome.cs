@@ -623,7 +623,7 @@ internal static partial class EditorChrome
     {
         return new TextBlock
         {
-            Text = text.ToUpperInvariant(),
+            Text = Se.Language.ToUpper(text),
             FontSize = ScaledFont(11),
             FontWeight = FontWeight.SemiBold,
             LetterSpacing = 0.6,
