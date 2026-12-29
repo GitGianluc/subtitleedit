@@ -1,6 +1,6 @@
 ﻿{
   "title": "Subtitle Edit",
-  "version": "v5.6.0-beta4",
+  "version": "v5.6.0-beta5",
   "translatedBy": "GitGianluc",
   "cultureName": "it-IT",
   "general": {
@@ -3867,6 +3867,8 @@
     "editOriginalTimingReadOnly": "Il file di sottotitoli originale è in modalità di sola lettura: abilita File > Modifica sottotitolo originale per modificarne le tempistiche",
     "timelineGroupTracksBy": "Raggruppa tracce di sottotitoli per",
     "timelineGroupTracksByToolbarHint": "Questo pulsante appare quando “{0}” è attivo. Usalo per raggruppare le tracce per livello, attore o stile.",
+    "timelineEditingHint": "Fai clic su una traccia per impostarla come destinazione delle selezioni sulla forma d’onda. Fai nuovamente clic sulla sua etichetta per deselezionarla. Trascina in uno spazio vuoto e premi Invio per inserire. Trascina un sottotitolo verticalmente per cambiare traccia o fai doppio clic per modificarne il testo.",
+    "timelineAddTrack": "Aggiungi traccia…",
     "timelineShowThumbnails": "Mostra miniature video",
     "timelineThumbnailHeight": "Altezza miniatura video (px)",
     "showTimelineTracks": "Mostra tracce di sottotitoli sopra la forma d’onda",
