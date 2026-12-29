@@ -1106,6 +1106,129 @@ public class NOcrLatinSubtitleTests
     [InlineData("sup-italic-chattering", "en", 32, "(INDISTINCT CHATTERING)")]
     [InlineData("sup-danish-ikke", "da", 26, "Ikke for meget.")]
     [InlineData("sup-english-apostrophe", "en", 26, "so I don't really have any business asking you for this...")]
+    [InlineData("sup-pound-five", "en", 35, "£5 a quarter.")]
+    [InlineData("sup-riff-bracket", "en", 35, "[Riff] Hey, Barb?")]
+    [InlineData("sup-laughter-bracket", "en", 35, "[laughter]")]
+    [InlineData("sup-how-apostrophe", "en", 35, "How'd you know that?")]
+    [InlineData("sup-italic-hyphen-c", "en", 35, "n'est-ce pas?")]
+    [InlineData("sup-quote-who", "en", 35, "\"who liveth upon the damned,")]
+    [InlineData("sup-italian-piu", "it", 35, "Abbi più fiducia in te.")]
+    [InlineData("sup-italian-ferita", "it", 35, "Sta' tranquilla. È ferita meno gravemente di te.")]
+    [InlineData("sup-italian-unica", "it", 35, "È l'unica foto che ha.")]
+    [InlineData("sup-italic-edificio", "it", 35, "dovreste liberare l'edificio della sua recente \"infestazione\",")]
+    [InlineData("sup-italian-certo", "it", 36, "- Sì, certo. <- È una cosa...")]
+    [InlineData("sup-italian-che", "it", 36, "- Che maraviglia! - È fichissimo!")]
+    [InlineData("sup-polish-juz", "pl", 44, "Teraz to już nieważne. Dzieciak jest sztywny.")]
+    [InlineData("sup-german-ich", "de", 33, "Ich hab alles getan.")]
+    [InlineData("sup-french-socrate", "fr", 30, "Il pensa à Socrate qui, mis à part son génie philosophique,..")]
+    [InlineData("sup-italic-hurts", "en", 35, "♪ And it hurts the most ♪")]
+    [InlineData("sup-french-sursaute", "fr", 30, "Il sursaute.")]
+    [InlineData("sup-czech-caron", "cs", 22, "Otoč ho k sobě čelem. Poznej se s nepřítelem.")]
+    [InlineData("sup-danish-maaske", "da", 21, "- En biltyv, der mister herredømmet? - Måske. Se det her.")]
+    [InlineData("sup-danish-age", "da", 21, "Bibliotekar, 34 år, ugift. Bor hos sin mor.")]
+    [InlineData("sup-danish-number", "da", 21, "Han blev bundet, tævet og kvalt. Desuden havde han 133 gamle sår.")]
+    [InlineData("sup-danish-loebe", "da", 21, "- Hvorfor fanden lod du ham løbe? - Han stak bare af.")]
+    [InlineData("sup-polish-duszac", "pl", 17, "DUSZĄC SIĘ: Panie Mietku...")]
+    [InlineData("sup-polish-small-period", "pl", 17, "- No. - Rankiem.")]
+    [InlineData("sup-polish-zginal", "pl", 17, "Pani wiedziała, jak zginął. AREK: Słuchaj.")]
+    [InlineData("sup-polish-sasiad", "pl", 17, "Sąsiad poprosił o pozwolenie na broń.")]
+    [InlineData("sup-hi-period", "en", 33, "Hi.")]
+    [InlineData("sup-capital-quickly", "en", 16, "Climb! Quickly!")]
+    [InlineData("sup-percent-success", "en", 16, "Yes! There is a 99% chance of success!")]
+    [InlineData("sup-percent-decimal", "en", 16, "That's 99.9%!")]
+    [InlineData("sup-percent-efficiency", "en", 16, "Sir. Efficiency is 0.6% lower than expected..")]
+    [InlineData("sup-percent-output", "en", 16, "Engine output 80%.")]
+    [InlineData("sup-percent-chance", "en", 16, "and a 50% chance that it's a trap.")]
+    [InlineData("sup-percent-complete", "en", 16, "Voltes V is 90% complete.")]
+    [InlineData("sup-condensed-because", "en", 14, "Because you have to!")]
+    [InlineData("sup-joined-hyphen-y", "en", 14, "Y-Yes, sir!")]
+    [InlineData("sup-gamilas-base", "en", 35, "Gamilas Pluto Forward Base")]
+    [InlineData("sup-glad", "en", 35, "Glad to hear it.")]
+    [InlineData("sup-joined-y-apostrophe", "en", 35, "Seems they've been trying to take over the dig")]
+    [InlineData("sup-height-fractions", "en", 35, "Height, 7 1/2 inches. Depth, 5 1/4 inches.")]
+    [InlineData("sup-polish-detached-hook", "pl", 12, "Zaraz rozwalę ci łeb!")]
+    [InlineData("sup-polish-capital-hooks", "pl", 20, "WYSTĘPUJĄ")]
+    [InlineData("sup-polish-single-hook", "pl", 12, "WYSTĄPILI")]
+    [InlineData("sup-polish-muzyka", "pl", 20, "MUZYKA")]
+    [InlineData("sup-polish-sultanami", "pl", 20, "Jesteśmy robotnikami, nie sułtanami.")]
+    [InlineData("sup-polish-pamietasz", "pl", 20, "- Pamiętasz? - Przyjaciół byś zbadała.")]
+    [InlineData("sup-polish-three-hooks", "pl", 12, "Ale tę śliczną buźkę zachowam w pamięci.")]
+    [InlineData("sup-polish-azjaci", "pl", 20, "BAJECZNIE BOGACI AZJACI")]
+    [InlineData("sup-polish-zyje", "pl", 44, "Żyję po obu stronach płotu i moja trawa zawsze jest zielona.")]
+    [InlineData("sup-polish-szczesc", "pl", 17, "Szczęść Boże. Ja wiedziałam, że ksiądz żyje!")]
+    [InlineData("sup-polish-gdzie", "pl", 17, "Gdzie ona mieszka? Na Bocznej, dzielnica Zarzekowice.")]
+    [InlineData("sup-czech-dot-i", "cs", 20, "Bud' střelcem, bud' i dámou. Jen útoč dál.")]
+    [InlineData("sup-danish-antemortal", "da", 21, "- Antemortal? Blev han bundet i live? - Det undersøger jeg i morgen.")]
+    [InlineData("sup-danish-aner", "da", 21, "- Aner det ikke. - Et sikkert hus?")]
+    [InlineData("sup-bracket-gasps", "en", 36, "[gasps]")]
+    [InlineData("sup-bracket-yelps", "en", 36, "[yelps]")]
+    [InlineData("sup-joined-everywhere", "en", 36, "You've been just about everywhere.")]
+    [InlineData("sup-joined-water", "en", 36, "Ugh. Water everywhere!")]
+    [InlineData("sup-bracket-peeps", "en", 36, "[peeps]")]
+    [InlineData("sup-bracket-yelping", "en", 36, "[yelping]")]
+    [InlineData("sup-warrant-will", "en", 34, "and a warrant will be issued for your immediate apprehension.")]
+    [InlineData("sup-really", "en", 34, "Really?")]
+    [InlineData("sup-should", "en", 34, "But she should know about it too.")]
+    [InlineData("sup-cloud", "en", 34, "Not to me. I'm the type of cloud that goes for...")]
+    [InlineData("sup-family", "en", 34, "Tonight is about family, love and music.")]
+    [InlineData("sup-trolls", "en", 34, "King Trollex of the Techno Trolls, right?")]
+    [InlineData("sup-if-we-lose", "en", 34, "If we lose our string, we lose our music.")]
+    [InlineData("sup-all-right", "en", 34, "All right, Queen Poppy, I've prepared an agenda for the day.")]
+    [InlineData("sup-should-i", "en", 34, "What should I name him?")]
+    [InlineData("sup-joined-awful", "en", 34, "That was awful. So smooth and easy and awful.")]
+    [InlineData("sup-bracket-gulping", "en", 34, "[gulping]")]
+    [InlineData("sup-polish-wytwarzanie", "pl", 23, "Proszę wrócić do firmy i zacząć wytwarzanie odtrutki.")]
+    [InlineData("sup-inmate-number", "en", 34, "Inmate 2537.")]
+    [InlineData("sup-alright", "en", 34, "It's alright, ma'am, welcome aboard.")]
+    [InlineData("sup-all-day", "en", 34, "I don't have all day, buddy. It's 68 bucks.")]
+    [InlineData("sup-focus-enemy", "en", 16, "We're in live combat now! Focus on the enemy!")]
+    [InlineData("sup-ippei", "en", 16, "Ippei Mine")]
+    [InlineData("sup-megumi-ippei", "en", 16, "Megumi, Ippei! Let's go!")]
+    [InlineData("sup-ippei-come-back", "en", 16, "Ippei! Come back!")]
+    [InlineData("sup-ippei-hyphen", "en", 16, "I-Ippei!")]
+    [InlineData("sup-inertial-control", "en", 35, "Inertial control isn’t on in here, right?")]
+    [InlineData("sup-lucky", "en", 16, "You got lucky this time...")]
+    [InlineData("sup-french-violin", "fr", 32, "Violon envoûtant")]
+    [InlineData("sup-french-ils", "fr", 32, "Ils arrivèrent la nuit suivante.")]
+    [InlineData("sup-danish-minute", "da", 32, "Bliv liggende! 1 minut.")]
+    [InlineData("sup-turnover", "en", 36, "Turnover $1.1 billion.")]
+    [InlineData("sup-spanish-castilla", "es", 27, "¿Una mujer reina de Castilla?")]
+    [InlineData("sup-spanish-majestad", "es", 27, "¿Qué ha sido? Niña, majestad.")]
+    [InlineData("sup-spanish-guerra", "es", 27, "Maldita guerra, que no se acaba. Os necesito aquí, conmigo.")]
+    [InlineData("sup-spanish-exclamation", "es", 27, "¡Majestad!")]
+    [InlineData("sup-spanish-accedi", "es", 27, "¡Pero no accedí a que me faltara al respeto")]
+    [InlineData("sup-spanish-iglesia", "es", 27, "Pero no serán las debilidades de este siervo de la Iglesia")]
+    [InlineData("sup-spanish-rey", "es", 27, "¿Ahora la reina oculta secretos de Estado al rey?")]
+    [InlineData("sup-spanish-alli", "es", 27, "Allí van los mejores hombres para luchar por la mejor causa.")]
+    [InlineData("sup-spanish-ironico", "es", 27, "(Irónico): Ahora sí soy digno de ser informado.")]
+    [InlineData("sup-heavy-justified", "en", 40, "I was justified when I was five")]
+    [InlineData("sup-heavy-hour", "en", 40, "Zero hour, 9:00 a.m.")]
+    [InlineData("sup-heavy-back", "en", 40, "I'm a bitch, I'm a bitch Oh, the bitch is back!")]
+    [InlineData("sup-heavy-pre-flight", "en", 40, "She packed my bags Last night pre-flight")]
+    [InlineData("sup-northern-galaxy", "en", 27, "...even my Northern Galaxy will be destroyed!")]
+    [InlineData("sup-legendary-saiyan", "en", 27, "Now that Broli has gotten out of my control, and become the Legendary Saiyan,")]
+    [InlineData("sup-handwritten-beach", "en", 32, "At the Beach With Friends")]
+    [InlineData("sup-handwritten-yen", "en", 32, "200 Yen")]
+    [InlineData("sup-handwritten-fireworks", "en", 32, "Fireworks Ta-dah! Let's set off fireworks when it's a little darker.")]
+    [InlineData("sup-italian-alza", "it", 32, "- Ho fatto qualcosa di sbagliato ? - Chiudi quella cazzo di bocca ! Alza le mani !")]
+    [InlineData("sup-of-tong", "en", 32, "To avenge the death of Master, to avenge the name of Tong Saan,")]
+    [InlineData("sup-large-opening-quotes", "en", 65, "\"eXistenZ.\"")]
+    [InlineData("sup-large-apostrophes", "en", 65, "It's new, it's from Antenna Research and it's here,")]
+    [InlineData("sup-large-dots", "en", 65, "So...")]
+    [InlineData("sup-large-exclamation", "en", 65, "Ahh!")]
+    [InlineData("sup-contact-antenna", "en", 65, "I will contact Antenna right away and have them come to collect you.")]
+    [InlineData("sup-large-trailing-dots", "en", 65, "- Here we go. - You...")]
+    [InlineData("sup-large-slash", "en", 65, "I-/ didn't mean to say that.")]
+    [InlineData("sup-large-closing-quotes", "en", 65, "Yeah. Their corporate slogan should be \"Enemies of Reality.\"")]
+    [InlineData("sup-large-ill", "en", 65, "I'll have some. If you make sure there's some mutated amphibian...")]
+    [InlineData("sup-dutch-raised-quote", "nl", 65, "Ze zou ze 't liefst aan niemand tonen.")]
+    [InlineData("sup-dutch-contraction", "nl", 65, "en je verknalde m'n cocon.")]
+    [InlineData("sup-dutch-antenna", "nl", 65, "Ik laat Antenna meteen enkele mensen sturen.")]
+    [InlineData("sup-dutch-final-dot", "nl", 65, "Wilt u deze ? - Ja.")]
+    [InlineData("sup-dutch-trailing-dots", "nl", 65, "Gewoon...")]
+    [InlineData("sup-dutch-infected", "nl", 65, "Ben ik geïnfecteerd ? Wacht even.")]
+    [InlineData("sup-dutch-intussen", "nl", 65, "Intussen kunnen we niet spelen.")]
+    [InlineData("sup-dutch-influence", "nl", 65, "Zijn beïnvloeding beviel me niet.")]
     public void ShippedDatabase_RecognizesSubtitleLines(string fixture, string language, int minHeight, string expected)
     {
         foreach (var batch in new[] { false, true })
@@ -1131,15 +1254,147 @@ public class NOcrLatinSubtitleTests
         Assert.Contains("qu'Il a", text);
     }
 
-    private static string RecognizeSubtitle(string fixture, string language, int minHeight, bool batch)
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void ShippedDatabase_SeparatesPolishDescendersAndAccentsWithoutABlankRow(bool batch, bool trimPadding)
+    {
+        var text = RecognizeSubtitle("sup-polish-touching", "pl", 44, batch, trimPadding);
+        // The case fixer learns reference heights from earlier cues in the track.
+        Assert.Equal("Znów mamy kogoś na komendzie. Śmieszny, mały Żyd, dużo mówi.", text, ignoreCase: true);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ShippedDatabase_AdaptsToLargerPolishLettersAfterCredits(bool batch)
+    {
+        var caseFixer = new NOcrCaseFixer();
+        string Read(string fixture) => RecognizeSubtitle(fixture, "pl", 40, batch, caseFixer: caseFixer);
+
+        Assert.Equal("PRO MOTION I BEST FILM przedstawiają", Read("sup-slevin-credits"));
+        Assert.Equal("W rolach głównych", Read("sup-slevin-cast"));
+        Assert.Equal("ZABÓJCZY NUMER", Read("sup-slevin-title"));
+        Assert.Equal("Źle mnie zrozumiałeś.", Read("sup-slevin-acute"));
+    }
+
+    [Theory]
+    [InlineData("sup-danish-maaske", "sup-danish-undskyld", "da", 21, "Undskyld.")]
+    [InlineData("sup-all-day", "sup-price", "en", 34, "$145.00")]
+    [InlineData("sup-percent-efficiency", "sup-remote-control", "en", 16, "I'll dispatch Fighter Two by remote control.")]
+    [InlineData("sup-polish-sasiad", "sup-polish-drzacym", "pl", 17, "DRŻĄCYM GŁOSEM: Ksiądz Mateusz? Mateusz.")]
+    [InlineData("sup-spanish-guerra", "sup-spanish-alli", "es", 27, "Allí van los mejores hombres para luchar por la mejor causa.")]
+    [InlineData("sup-spanish-guerra", "sup-spanish-ironico", "es", 27, "(Irónico): Ahora sí soy digno de ser informado.")]
+    public void ShippedDatabase_RecognizesSubtitleWithEarlierLetterHeights(string reference, string fixture, string language, int minHeight, string expected)
+    {
+        foreach (var batch in new[] { false, true })
+        {
+            var caseFixer = new NOcrCaseFixer();
+            RecognizeSubtitle(reference, language, minHeight, batch, caseFixer: caseFixer);
+            Assert.Equal(expected, RecognizeSubtitle(fixture, language, minHeight, batch, caseFixer: caseFixer));
+        }
+    }
+
+    [Theory]
+    [InlineData("sup-italic-yourself", "en", 32, "<i>You're</i> the one who should brace <i>yourself!</i>")]
+    [InlineData("sup-italic-luckily", "en", 36, "<i>Luckily, I met the Browns,</i>")]
+    [InlineData("sup-narrator-bracket", "en", 42, "[narrator] <i>Way up in the Arctic,</i>")]
+    [InlineData("sup-italic-hi-period", "en", 33, "<i>Hi. This Ok-Ja.</i>")]
+    [InlineData("sup-italic-ive", "en", 16, "<i>But I've already destroyed that base.</i>")]
+    [InlineData("sup-italic-apostrophe", "en", 36, "<i>You’re on his island and you only have one man for security?</i>")]
+    [InlineData("sup-italic-salazar", "en", 36, "<i>-Where are you? -I’m on Salazar’s island.</i>")]
+    [InlineData("sup-adjusted", "en", 36, "- Sjøhus, two degrees cooler. - Sjøhus: <i>Temperature adjusted</i>.")]
+    [InlineData("sup-danish-sikkerhed", "da", 21, "<i>Han sagde: \"Ingen sikkerhed.\"</i>")]
+    [InlineData("sup-danish-mishandling", "da", 21, "<i>Nogen har udsat ham for langvarig mishandling.</i>")]
+    [InlineData("sup-italic-cast", "en", 16, "<i>We'll cast ourselves into the maelstrom of war</i>")]
+    [InlineData("sup-italic-solace", "en", 16, "<i>will find solace at their side again</i>")]
+    [InlineData("sup-italic-attack", "en", 16, "<i>They'll attack us, I'm sure of it...</i>")]
+    [InlineData("sup-italic-au-revoir", "en", 35, "Thank you, Miss Lemon. <i>Au revoir.</i>")]
+    [InlineData("sup-italic-voila", "en", 35, "<i>Voilà.</i>")]
+    [InlineData("sup-danish-braende", "da", 21, "<i>Vi ville bare brænde gummi...</i>")]
+    [InlineData("sup-italic-sons", "en", 16, "<i>Dr. Mitsuyo... I will protect your sons!</i>")]
+    [InlineData("sup-italic-dad", "en", 16, "<i>D-Dad!</i>")]
+    [InlineData("sup-italic-secret-base", "en", 16, "<i>I moved him to my second secret base a long time ago!</i>")]
+    [InlineData("sup-italic-follow", "en", 36, "<i>…and it's bucketing down. Follow these simple rules</i>")]
+    [InlineData("sup-italic-school", "en", 36, "<i>Once Jade left for school,</i>")]
+    [InlineData("sup-bracket-peppy", "en", 34, "[King Peppy] <i>Until one day, someone made a sound.</i>")]
+    [InlineData("sup-italic-anywhere", "en", 35, "<i>at a better price with better service anywhere in Hill Valley.</i>")]
+    [InlineData("sup-italic-everywhere", "en", 35, "<i>are happening everywhere.</i>")]
+    [InlineData("sup-italic-hold", "en", 16, "<i>That day when I hold my father in my arms...</i>")]
+    [InlineData("sup-italic-contraction-gap", "en", 16, "<i>We'll cast ourselves into the maelstrom of war</i>")]
+    [InlineData("sup-italic-must", "en", 16, "No, they <i>must</i> work together!")]
+    [InlineData("sup-italic-dangerous", "en", 16, "<i>No... I can't use something that I know is so dangerous...</i>")]
+    [InlineData("sup-italic-chance", "en", 16, "<i>I'll bet everything I have on that chance!</i>")]
+    [InlineData("sup-italic-then", "en", 16, "<i>Then I'll kill that wretched Heine,</i>")]
+    [InlineData("sup-italic-trolls", "en", 34, "<i>♪ Yeah, Trolls just wanna have fun ♪</i>")]
+    [InlineData("sup-italic-perfect", "en", 34, "<i>could live in perfect harmony.</i>")]
+    [InlineData("sup-italic-daisuke", "en", 35, "<i>Listen, Daisuke.</i>")]
+    [InlineData("sup-italic-yamato", "en", 35, "This is the <i>Yamato</i>!")]
+    [InlineData("sup-italic-simply", "en", 36, "<i>And you can no longer simply turn up at the station and get a home.</i>")]
+    [InlineData("sup-italic-colonnello", "it", 32, "<i>Sì, eccellente lavoro, colonnello Katsuragi.</i>")]
+    [InlineData("sup-italic-pistol", "da", 32, "<i>Hvis hun ikke havde haft en far med en pistol,</i>")]
+    [InlineData("sup-italic-offices", "en", 34, "<i>For Tom Hansen to find it now in a city of 400,000 offices...</i>")]
+    [InlineData("sup-galaxy-attack", "en", 27, "<i>The Southern Galaxy has fallen under Super Saiyan attack.</i>")]
+    [InlineData("sup-italic-infants", "en", 27, "<i>The two infants, born on the same day and laid down in adjoining beds...</i>")]
+    [InlineData("sup-handwritten-ramen", "en", 32, "<i>Salt Ramen</i>")]
+    [InlineData("sup-music-ill", "en", 34, "<i>♪ Just like my Aunt Queen Poppy Someday I'll sit on the throne ♪</i>")]
+    [InlineData("sup-rock-n-roll", "en", 35, "<i>Mr. Rock 'n' Roll...</i>")]
+    [InlineData("sup-italic-crawl", "en", 35, "<i>Gave him a thrill to help a youngster crawl off the shit heap.</i>")]
+    [InlineData("sup-italic-prowl", "en", 34, "<i>-Catwoman is on the prowl again.</i> -We're on our way.")]
+    [InlineData("sup-german-toll", "de", 34, "<i>Es würde toll werden. Ich bräuchte nur Zeit.</i>")]
+    [InlineData("sup-upright-capital-z", "en", 65, "capital C, capital Z, transCendenZ.")]
+    public void ShippedDatabase_PreservesItalicPunctuation(string fixture, string language, int minHeight, string expected)
+    {
+        foreach (var batch in new[] { false, true })
+        {
+            Assert.Equal(expected, RecognizeFormattedSubtitle(fixture, language, minHeight, batch));
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ShippedDatabase_RecognizesFinalStrokeAfterLearningLetterHeights(bool batch)
+    {
+        var caseFixer = new NOcrCaseFixer();
+        RecognizeSubtitle("sup-of-tong", "en", 32, batch, caseFixer: caseFixer);
+        var text = RecognizeSubtitle("sup-painful", "en", 32, batch, caseFixer: caseFixer);
+        Assert.Equal("Why are you suddenly feeling painful?", text);
+    }
+
+    [Theory]
+    [InlineData("sup-italic-betting", "<i>We're betting it all on Voltes V!</i>")]
+    [InlineData("sup-italic-risky", "<i>It's risky, but we'll need to evacuate with Voltes' help.</i>")]
+    public void ShippedDatabase_RecognizesItalicBarsAfterLearningLetterHeights(string fixture, string expected)
+    {
+        foreach (var batch in new[] { false, true })
+        {
+            var caseFixer = new NOcrCaseFixer();
+            RecognizeFormattedSubtitle("sup-italic-attack", "en", 16, batch, caseFixer: caseFixer);
+            var text = RecognizeFormattedSubtitle(fixture, "en", 16, batch, caseFixer: caseFixer);
+            Assert.Equal(expected, text);
+        }
+    }
+
+    private static string RecognizeSubtitle(string fixture, string language, int minHeight, bool batch, bool trimPadding = false, NOcrCaseFixer? caseFixer = null)
+        => RecognizeFormattedSubtitle(fixture, language, minHeight, batch, trimPadding, caseFixer).Replace("<i>", "").Replace("</i>", "");
+
+    private static string RecognizeFormattedSubtitle(string fixture, string language, int minHeight, bool batch, bool trimPadding = false, NOcrCaseFixer? caseFixer = null)
     {
         using var image = SKBitmap.Decode(Path.Combine(AppContext.BaseDirectory, "Ocr", "LargeLatin", fixture + ".png"));
         var parent = new NikseBitmap2(image);
+        if (trimPadding)
+        {
+            parent = parent.CopyRectangle(new NikseRectangle(0, 0, parent.Width, parent.GetNonTransparentHeight()));
+        }
+
         var letters = NikseBitmapImageSplitter2.SplitBitmapToLettersNew(parent, NOcrSpaceDetector.SplitPixelsAreSpace, false, true, minHeight, true);
         letters = new NOcrSpaceDetector().RemoveFalseSpaces(letters, out var pixelsAreSpace);
         var db = LoadLatin();
         db.SetLanguageHint(language);
-        var caseFixer = new NOcrCaseFixer();
+        caseFixer ??= new NOcrCaseFixer();
         var matches = new List<NOcrChar>();
         for (var i = 0; i < letters.Count; i++)
         {
@@ -1164,7 +1419,7 @@ public class NOcrLatinSubtitleTests
 
         var spaced = NOcrSpaceDetector.FixSpacingAfterRecognition(matches, pixelsAreSpace, letters);
         NOcrCaseFixer.FixUppercaseWords(spaced);
-        return ItalicTextMerger.MergeWithItalicTags(spaced).Replace("<i>", "").Replace("</i>", "").ReplaceLineEndings(" ");
+        return ItalicTextMerger.MergeWithItalicTags(spaced).ReplaceLineEndings(" ");
     }
 
     [Fact]
@@ -1247,6 +1502,28 @@ public class NOcrLatinSubtitleTests
         Assert.Equal("l", Read(1));
         Assert.Equal("l", Read(3));
         Assert.Equal("'", Read(4));
+    }
+
+    [Fact]
+    public void DvdItalicCommaKeepsItsSlantAtTheBaseline()
+    {
+        var bitmap = FromMask("""
+            ..###
+            .###.
+            .###.
+            ..##.
+            .##..
+            ##...
+            """);
+        var comma = new ImageSplitterItem2(0, 16, bitmap) { Top = 16, Baseline = 19 };
+        List<ImageSplitterItem2> letters = [Letter("a", 9), Letter("b", 0), Letter("e", 9), comma];
+        var db = LoadLatin();
+        foreach (var batch in new[] { false, true })
+        {
+            var match = db.GetMatch(bitmap, letters, comma, comma.Top, true, 25, lastDitch: batch, italicFactor: batch ? 0 : 0.2);
+            Assert.Equal(",", match?.Text);
+            Assert.True(match!.Italic);
+        }
     }
 
     [Fact]

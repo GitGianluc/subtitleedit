@@ -27,7 +27,7 @@ public class NOcrCaseFixer : INOcrCaseFixer
 
     public bool HasWarmedUp { get; set; }
 
-    /// <summary>Use local cap height for titles and credits in a different font from the dialogue.</summary>
+    /// <summary>Use local letter heights to resolve case in titles, credits and short captions.</summary>
     public static void FixUppercaseWords(List<NOcrChar> matches, IReadOnlySet<ImageSplitterItem2>? manualEntries = null)
     {
         var start = 0;
@@ -45,6 +45,24 @@ public class NOcrCaseFixer : INOcrCaseFixer
                 if (glyph.ImageSplitterItem is { } item && manualEntries?.Contains(item) == true)
                 {
                     eligible = false;
+                }
+                else if (letter == 'P' && IsLowercaseP(end - 1))
+                {
+                    glyph.Text = "p";
+                    eligible = false;
+                }
+                else if (letter is 'Í' or 'Ó' && end - start >= 2 &&
+                         glyph.ImageSplitterItem?.HeightAboveBaseline is >= 15 and var accentedHeight &&
+                         matches[end - 2].ImageSplitterItem?.HeightAboveBaseline is > 0 and var previousHeight)
+                {
+                    // Before the track has supplied reference heights, compare
+                    // the accent in Allí or Irónico with the preceding letter.
+                    var previous = matches[end - 2].Text;
+                    if (previous is "l" or "b" or "d" or "h" && Math.Abs(accentedHeight - previousHeight) <= 2 ||
+                        previous is "a" or "e" or "m" or "n" or "r" && previousHeight >= accentedHeight * 0.7 && previousHeight < accentedHeight)
+                    {
+                        glyph.Text = glyph.Text.ToLowerInvariant();
+                    }
                 }
 
                 // The accent on É extends above the cap height in SPÉCIMEN.
@@ -68,6 +86,27 @@ public class NOcrCaseFixer : INOcrCaseFixer
                 }
             }
 
+            // The matcher sees raw O/U/W before the case pass makes them
+            // lowercase. Recheck a final stroke or pair in Roll, painful and
+            // prowl once the preceding letter's size and case are known.
+            if (end - start >= 3 && matches[end - 1].Text == "I" &&
+                (end == matches.Count || IsBoundary(matches[end].Text)))
+            {
+                var first = matches[end - 2].Text is "I" or "l" ? end - 2 : end - 1;
+                if (matches[first - 1].Text is "o" or "u" or "w" &&
+                    matches[first - 1].ImageSplitterItem?.HeightAboveBaseline is > 0 and var body &&
+                    matches[end - 1].ImageSplitterItem?.HeightAboveBaseline >= body * 1.15)
+                {
+                    for (var i = first; i < end; i++)
+                    {
+                        if (matches[i].ImageSplitterItem is { } stroke && manualEntries?.Contains(stroke) != true)
+                        {
+                            matches[i].Text = "l";
+                        }
+                    }
+                }
+            }
+
             if (eligible && capitals >= 2 && capitals < end - start && capitals * 2 >= end - start &&
                 (start == 0 || IsBoundary(matches[start - 1].Text)) &&
                 (end == matches.Count || IsBoundary(matches[end].Text)) &&
@@ -81,6 +120,42 @@ public class NOcrCaseFixer : INOcrCaseFixer
             }
 
             start = end + 1;
+        }
+
+        // In short labels like [gasps], brackets and descenders outnumber
+        // baseline letters. Compare the bowl with a neighbouring lowercase
+        // letter and require the stem to extend clearly below it.
+        bool IsLowercaseP(int index)
+        {
+            if (matches[index].ImageSplitterItem is not { NikseBitmap: { } bitmap } item || item.Top < Math.Max(3, bitmap.Height / 6))
+            {
+                return false;
+            }
+
+            return DescendsPast(-1) || DescendsPast(1);
+
+            bool DescendsPast(int direction)
+            {
+                var i = index + direction;
+                // Look past a second p in words like "Peppy".
+                if (i >= 0 && i < matches.Count && matches[i].Text is "p" or "P")
+                {
+                    i += direction;
+                }
+
+                if (i < 0 || i >= matches.Count || matches[i].ImageSplitterItem is not { NikseBitmap: { } other } neighbor ||
+                    item.Top + bitmap.Height - neighbor.Top - other.Height < Math.Max(3, bitmap.Height / 6))
+                {
+                    return false;
+                }
+
+                return matches[i].Text switch
+                {
+                    "a" or "e" or "o" or "s" or "u" => Math.Abs(neighbor.Top - item.Top) <= 2,
+                    "i" or "l" => neighbor.Top + bitmap.Height / 6 <= item.Top,
+                    _ => false,
+                };
+            }
         }
 
         // A joined glyph or an unknown match can hide part of a mixed-case word.
@@ -161,6 +236,42 @@ public class NOcrCaseFixer : INOcrCaseFixer
             }
 
             return result.Text;
+        }
+
+        // A larger font after the opening credits can have an x-height equal
+        // to the old cap height. Prefer the original template size when the
+        // current line also places the glyph below the cap line. Allow a
+        // taller x-height when the saved top margin matches as well.
+        if (LowercaseLikeUppercase.Contains(result.Text) && result.Height == targetItem.NikseBitmap.Height &&
+            result.Width == targetItem.NikseBitmap.Width && targetItem.Baseline is >= 20 and var currentLine &&
+            (targetItem.Top >= currentLine * 0.22 || targetItem.Top == result.MarginTop && targetItem.Top * 6 >= currentLine) &&
+            Math.Abs(targetItem.Top + result.Height - currentLine) <= 2)
+        {
+            return result.Text;
+        }
+
+        // In the larger font the acute accent can put a lowercase ó or ś
+        // above the previous cap height. Look for a detached accent and
+        // a short body. The body of Ó or Ś fills more of the same box.
+        if (result.Text is "ó" or "ś" && targetItem.NikseBitmap.Height >= 30)
+        {
+            var bitmap = targetItem.NikseBitmap;
+            var row = 0;
+            while (row < bitmap.Height / 3 && !bitmap.IsHorizontalLineTransparent(row))
+            {
+                row++;
+            }
+
+            var accentHeight = row;
+            while (row < bitmap.Height / 2 && bitmap.IsHorizontalLineTransparent(row))
+            {
+                row++;
+            }
+
+            if (accentHeight < bitmap.Height / 3 && row >= bitmap.Height * 0.30)
+            {
+                return result.Text;
+            }
         }
 
         // The initial capital height is estimated from lowercase letters.

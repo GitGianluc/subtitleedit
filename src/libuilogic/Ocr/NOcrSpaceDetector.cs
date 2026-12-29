@@ -216,7 +216,7 @@ public class NOcrSpaceDetector
 
             var gap = ItalicEdge(b, false, 0.25) - ItalicEdge(a, true, 0.25) - 1;
             var required = Math.Max(height * 0.20, pixelsAreSpace * WideBoxGapShare);
-            if (!hasSpace && char.IsLetter(right.Text[0]) && !char.IsDigit(left.Text[^1]))
+            if (!hasSpace && !char.IsDigit(left.Text[^1]) && (char.IsLetter(right.Text[0]) || left.Text == "f"))
             {
                 // In steep italics the top of f or tail of j can reach into
                 // the next box. Project the ink at the steeper angle too.
@@ -294,6 +294,18 @@ public class NOcrSpaceDetector
     {
         var left = matches[index];
         var right = matches[index + 2];
+        // A raised italic apostrophe can leave a wide box gap after
+        // a short letter. Only join a complete contraction suffix.
+        if (left is { Italic: true, Text: [.., var lastLetter], ImageSplitterItem: { NikseBitmap: { } body } preceding } &&
+            char.IsLetter(lastLetter) && right is { Italic: true, Text: "'" or "’", ImageSplitterItem: { } quote } &&
+            index + 4 < matches.Count && matches[index + 3] is { Text: "l", ImageSplitterItem.NikseBitmap: { } stroke } &&
+            matches[index + 4].Text == "l" &&
+            (index + 5 == matches.Count || matches[index + 5].Text is [var c] && !char.IsLetterOrDigit(c) && c is not ('\'' or '’')) &&
+            quote.X - preceding.X - body.Width <= stroke.Height / 3)
+        {
+            return true;
+        }
+
         if (left is not { Italic: false, Text: [var initial], ImageSplitterItem: { NikseBitmap: { } a } first } ||
             right is not { Italic: false, Text: [var next], ImageSplitterItem: { NikseBitmap: not null } second })
         {
@@ -339,12 +351,24 @@ public class NOcrSpaceDetector
         var left = matches[index - 1];
         var right = matches[index];
         if (left.ExpandCount > 1 || left.ImageSplitterItem is not { NikseBitmap: { } a } first ||
-            right.ImageSplitterItem is not { NikseBitmap: not null } second || right.Text is not [var c] || !char.IsLetter(c))
+            right.ImageSplitterItem is not { NikseBitmap: not null } second || right.Text is not [var c])
         {
             return 0;
         }
 
         var gap = second.X - first.X - a.Width;
+        // A currency symbol starts a new amount after a word ("Turnover $1").
+        if (c is '$' or '£' or '€' && left.Text is [var before] && char.IsLower(before) &&
+            index + 1 < matches.Count && matches[index + 1].Text is [var digit] && char.IsDigit(digit))
+        {
+            return UprightWordGap(first, second);
+        }
+
+        if (!char.IsLetter(c))
+        {
+            return 0;
+        }
+
         // A capital with a projecting crossbar or hook may start the
         // next sentence well before the usual word gap. Exclude initials.
         if (left.Text == "." && char.IsUpper(c) && index >= 2 &&
@@ -371,6 +395,24 @@ public class NOcrSpaceDetector
         if (left.Italic || right.Italic || left.Text.Length == 0 || !char.IsLower(left.Text[^1]))
         {
             return 0;
+        }
+
+        // A t crossbar and the foot of a capital A narrow the box gap
+        // in words such as "contact Antenna". Check the ink as well.
+        if (left.Text == "t" && c == 'A' && gap >= a.Height * 0.3 &&
+            index + 1 < matches.Count && matches[index + 1].Text is [var following] && char.IsLower(following))
+        {
+            return UprightWordGap(first, second);
+        }
+
+        // A projecting f and T can leave a narrow gap in "of Tong".
+        // Require a separate word "of" and a capital followed by lowercase.
+        if (left.Text == "f" && c == 'T' && index >= 2 && matches[index - 2].Text == "o" &&
+            (index == 2 || string.IsNullOrWhiteSpace(matches[index - 3].Text)) &&
+            index + 1 < matches.Count && matches[index + 1].Text is [var next] && char.IsLower(next) &&
+            gap >= a.Height * 0.15)
+        {
+            return gap;
         }
 
         // A few very widely spaced words can inflate the threshold for
@@ -502,6 +544,8 @@ public class NOcrSpaceDetector
             // the third. Only join an ellipsis to the next word at line start.
             var limit = (left.Text, right.Text) switch
             {
+                // A raised apostrophe can leave a gap after the n in rock 'n' roll.
+                ("n", "'" or "’") when i >= 2 && matches[i - 2].Text is "'" or "‘" or "’" => a.Height * 0.35,
                 // Italic slant moves raised punctuation away from the baseline.
                 ("L", "'" or "’") when left.Italic && right.Italic &&
                     i + 2 < matches.Count && IsAlphanumeric(matches[i + 2]) => a.Height * 0.35,
@@ -514,6 +558,10 @@ public class NOcrSpaceDetector
                     i + 2 < matches.Count && matches[i + 2].Text is "d" or "s" or "m" or "t" &&
                     (i + 3 == matches.Count || matches[i + 3].Text is not ("'" or "’") &&
                         !IsAlphanumeric(matches[i + 3])) => a.Height * 0.35,
+                // Short exclamations can set the space threshold from
+                // the gap between repeated letters alone ("Ah h!").
+                _ when left.Text == right.Text && left.Text is [var letter] && char.IsLetter(letter) && a.Height == b.Height &&
+                    FollowedBy(i + 1, "!", 1) => a.Height * 0.21,
                 // On short lines such as "Ik..." the ellipsis can lower the
                 // space threshold below the side bearings of the capital I.
                 ("I", "k") when (i == 1 || string.IsNullOrWhiteSpace(matches[i - 2].Text)) &&
@@ -522,7 +570,15 @@ public class NOcrSpaceDetector
                 (".", ".") when IsEllipsisGap(i) => Math.Min(a.Height, b.Height) * 3,
                 (".", _) when StartsWithEllipsis(i) && IsAlphanumeric(right) => a.Height * 1.5,
                 ("¿" or "¡", _) when IsAlphanumeric(right) => a.Height * 0.25,
+                (_, ",") when IsAlphanumeric(left) => a.Height * 0.15,
+                // The gap before an ellipsis can match the tracking
+                // between its dots, even after a short lowercase letter.
+                (_, ".") when IsAlphanumeric(left) && FollowedBy(i + 1, ".", 2) => Math.Max(b.Height * 1.8, a.Height * 0.25),
                 (_, ".") when IsAlphanumeric(left) => Math.Max(b.Height * 1.2, a.Height * 0.25),
+                // The hollow hook can inflate the measured gap. Require the
+                // opening ¿ so French question spacing is left alone.
+                (_, "?") when IsAlphanumeric(left) && matches.FindLastIndex(i - 1, m => m.Text is "¿" or "?") is >= 0 and var mark &&
+                              matches[mark].Text == "¿" => b.Height * 0.2,
                 (_, "!") when IsAlphanumeric(left) => Math.Round(b.Height * 0.25, MidpointRounding.AwayFromZero),
                 _ => 0,
             };
@@ -531,6 +587,39 @@ public class NOcrSpaceDetector
             {
                 matches.RemoveAt(i);
             }
+        }
+
+        // A space before the next punctuation mark may still be pending removal.
+        bool FollowedBy(int index, string mark, int count)
+        {
+            for (var n = 0; n < count; n++)
+            {
+                var previous = matches[index].ImageSplitterItem;
+                index++;
+                if (index < matches.Count && matches[index].Text == " ")
+                {
+                    index++;
+                }
+
+                if (index >= matches.Count || matches[index].Text != mark ||
+                    previous?.NikseBitmap is not { } before ||
+                    matches[index].ImageSplitterItem is not { NikseBitmap: { } after } next)
+                {
+                    return false;
+                }
+
+                // Do not infer an ellipsis or an attached exclamation mark
+                // across a gap that would keep the punctuation separate.
+                var gap = next.X - previous.X - before.Width;
+                var limit = mark == "." ? Math.Min(before.Height, after.Height) * 3
+                    : Math.Round(after.Height * 0.25, MidpointRounding.AwayFromZero);
+                if (gap > limit)
+                {
+                    return false;
+                }
+            }
+
+            return true;
         }
 
         bool IsEllipsisGap(int i)
@@ -681,6 +770,14 @@ public class NOcrSpaceDetector
             else
             {
                 limit = pixelsAreSpace + Math.Max(1, (int)Math.Round(pixelsAreSpace * 0.3, MidpointRounding.AwayFromZero));
+            }
+
+            // Even the extra side bearing of a narrow 1 cannot explain
+            // this much clearance before a word ("1 minut", "1.1 billion").
+            if (char.IsLower(next) && match.ImageSplitterItem?.NikseBitmap is { } one &&
+                space.SpacePixels >= one.Height * 0.6)
+            {
+                continue;
             }
 
             if (space.SpacePixels < limit)

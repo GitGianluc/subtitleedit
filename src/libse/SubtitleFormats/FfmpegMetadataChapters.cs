@@ -21,6 +21,9 @@ namespace Nikse.SubtitleEdit.Core.SubtitleFormats
         /// </summary>
         private const string TimeBase = "1/1000";
 
+        // FFmetadata uses nanoseconds when a chapter omits TIMEBASE.
+        private const double DefaultTimeBaseDenominator = 1_000_000_000;
+
         public override string Extension => ".ffmeta";
 
         public override string Name => "FFmpeg metadata chapters";
@@ -36,19 +39,19 @@ namespace Nikse.SubtitleEdit.Core.SubtitleFormats
             // double first and multiplying the tick count by it afterwards loses precision, so a
             // whole number of milliseconds comes back as 12500.000000000002.
             double timeBaseNumerator = 1;
-            double timeBaseDenominator = 1;
+            double timeBaseDenominator = DefaultTimeBaseDenominator;
             double? start = null;
             var title = string.Empty;
 
-            foreach (var rawLine in lines)
+            for (var i = 0; i < lines.Count; i++)
             {
-                var line = rawLine.Trim();
+                var line = lines[i].Trim();
                 if (line.Equals("[CHAPTER]", StringComparison.OrdinalIgnoreCase))
                 {
                     AddIfComplete(chapters, start, title);
                     inChapter = true;
                     timeBaseNumerator = 1;
-                    timeBaseDenominator = 1;
+                    timeBaseDenominator = DefaultTimeBaseDenominator;
                     start = null;
                     title = string.Empty;
                     continue;
@@ -64,7 +67,7 @@ namespace Nikse.SubtitleEdit.Core.SubtitleFormats
                     continue;
                 }
 
-                if (!inChapter || line.Length == 0 || line.StartsWith(";", StringComparison.Ordinal) ||
+                if (line.Length == 0 || line.StartsWith(";", StringComparison.Ordinal) ||
                     line.StartsWith("#", StringComparison.Ordinal))
                 {
                     continue;
@@ -74,6 +77,32 @@ namespace Nikse.SubtitleEdit.Core.SubtitleFormats
                 if (idx < 1)
                 {
                     continue;
+                }
+
+                // Consume continuations even outside chapters: a global comment can
+                // contain a line that looks exactly like a [CHAPTER] header.
+                var part = lines[i];
+                StringBuilder continued = null;
+                while (i + 1 < lines.Count && (part.Length - part.TrimEnd('\\').Length) % 2 == 1)
+                {
+                    if (inChapter)
+                    {
+                        // Flatten the escaped newline as we do when writing titles.
+                        continued ??= new StringBuilder();
+                        continued.Append(part, 0, part.Length - 1).Append(' ');
+                    }
+
+                    part = lines[++i];
+                }
+
+                if (!inChapter)
+                {
+                    continue;
+                }
+
+                if (continued != null)
+                {
+                    line = continued.Append(part).ToString().Trim();
                 }
 
                 var key = line.Substring(0, idx).Trim();

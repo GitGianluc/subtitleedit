@@ -258,6 +258,15 @@ public class NOcrSpaceDetectorTests
     }
 
     [Fact]
+    public void ClosingQuestionMark_OnlyJoinsAcrossTightGapAfterInvertedQuestionMark()
+    {
+        Assert.Equal("¿a?", Fix(Mark("¿", 0), Mark("a", 10), new(" "), Mark("?", 24, 34)));
+        Assert.Equal("¿a ?", Fix(Mark("¿", 0), Mark("a", 10), new(" "), Mark("?", 31, 34)));
+        Assert.Equal("a ?", Fix(Mark("a", 10), new(" "), Mark("?", 24, 34)));
+        Assert.Equal("¿a? b ?", Fix(Mark("¿", 0), Mark("a", 10), Mark("?", 24, 34), new(" "), Mark("b", 50), new(" "), Mark("?", 64, 34)));
+    }
+
+    [Fact]
     public void SmallPeriod_UsesPrecedingLetterHeight()
     {
         Assert.Equal("d.", Fix(Mark("d", 0, 40), new(" "), Mark(".", 18, 6)));
@@ -291,6 +300,18 @@ public class NOcrSpaceDetectorTests
     {
         Assert.Equal(expected, Fix(Mark("P", 0), Mark("u", 12), Mark("l", 24), Mark("l", 36),
             new(" "), Mark("!", 45 + gap, 42)));
+    }
+
+    [Fact]
+    public void TrailingEllipsis_AllowsMoreTrackingThanASinglePeriod()
+    {
+        Assert.Equal("n...", Fix(Mark("n", 0, 62), new(" "), Mark(".", 29, 12),
+            new(" "), Mark(".", 62, 12), new(" "), Mark(".", 95, 12)));
+        Assert.Equal("n . . .", Fix(Mark("n", 0, 62), new(" "), Mark(".", 29, 12),
+            new(" "), Mark(".", 90, 12), new(" "), Mark(".", 152, 12)));
+        Assert.Equal("n .", Fix(Mark("n", 0, 62), new(" "), Mark(".", 29, 12)));
+        Assert.Equal("n ...", Fix(Mark("n", 0, 62), new(" "), Mark(".", 49, 12),
+            Mark(".", 82, 12), Mark(".", 115, 12)));
     }
 
     [Fact]

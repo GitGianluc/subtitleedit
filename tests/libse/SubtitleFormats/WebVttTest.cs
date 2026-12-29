@@ -74,6 +74,149 @@ public class WebVttTest
         Assert.Equal("<c.styledotebebeb>Do not translate this.</c>", subtitle.Paragraphs[0].Text);
     }
 
+    [Theory]
+    [InlineData("STYLE")]
+    [InlineData("STYLE GUIDE")]
+    [InlineData("REGION")]
+    [InlineData("REGION TWO")]
+    public void LoadSubtitleKeepsBlockKeywordsInFirstCue(string firstLine)
+    {
+        var vtt = string.Join(Environment.NewLine,
+            "WEBVTT", "",
+            "00:00:01.000 --> 00:00:03.000", firstLine, "Still speaking.", "",
+            "00:00:04.000 --> 00:00:06.000", "Next cue.");
+
+        var subtitle = LoadWebVttSubtitle(vtt);
+
+        Assert.Equal(2, subtitle.Paragraphs.Count);
+        Assert.Equal(firstLine + Environment.NewLine + "Still speaking.", subtitle.Paragraphs[0].Text);
+        Assert.Equal("Next cue.", subtitle.Paragraphs[1].Text);
+        Assert.Equal("WEBVTT", subtitle.Header);
+    }
+
+    [Theory]
+    [InlineData("STYLE GUIDE")]
+    [InlineData("REGION TWO")]
+    public void LoadSubtitleSkipsTextIdentifiersWithoutCountingThemAsLineNumbers(string id)
+    {
+        var lines = new List<string>
+        {
+            "WEBVTT FILE", "",
+            id, "00:00:01.000 --> 00:00:02.000", "First.", "",
+            "b", "00:00:03.000 --> 00:00:04.000", "Second.", "",
+            "c", "00:00:05.000 --> 00:00:06.000", "Third.", "",
+            "d", "00:00:07.000 --> 00:00:08.000", "Fourth.",
+        };
+        var format = new WebVTT();
+        var subtitle = new Subtitle();
+
+        Assert.True(format.IsMine(lines, "test.vtt"));
+        format.LoadSubtitle(subtitle, lines, "test.vtt");
+        Assert.Equal(new[] { "First.", "Second.", "Third.", "Fourth." }, subtitle.Paragraphs.Select(p => p.Text));
+    }
+
+    [Theory]
+    [InlineData("WEBVTT")]
+    [InlineData("WEBVTT - segment 2")]
+    [InlineData("WEBVTT\tsegment 2")]
+    public void LoadSubtitleKeepsRepeatedHeadersOutOfTextAndEarlierStyles(string signature)
+    {
+        var vtt = string.Join(Environment.NewLine,
+            "WEBVTT", "", "STYLE", "::cue(.speaker) { color: red; }", "",
+            "REGION", "id:top", "",
+            "00:00:01.000 --> 00:00:02.000", "<c.speaker>One</c>", "",
+            "00:00:02.000 --> 00:00:03.000", "Two", "",
+            signature, "Kind: captions", "Language: en", "", "STYLE", "::cue(.speaker) { color: blue; }", "",
+            "REGION", "id:bottom", "",
+            "00:00:04.000 --> 00:00:06.000", "Next cue.");
+
+        var format = new WebVTT();
+        var subtitle = LoadWebVttSubtitle(vtt);
+        var reopened = LoadWebVttSubtitle(format.ToText(subtitle, string.Empty));
+
+        foreach (var item in new[] { subtitle, reopened })
+        {
+            Assert.Contains("REGION" + Environment.NewLine + "id:top", item.Header);
+            Assert.DoesNotContain("color: blue", item.Header);
+            Assert.Equal("Two", item.Paragraphs[1].Text);
+            Assert.Equal("Next cue.", item.Paragraphs[2].Text);
+            format.RemoveNativeFormatting(item, new SubRip());
+            Assert.Equal("<font color=\"red\">One</font>", item.Paragraphs[0].Text);
+        }
+    }
+
+    [Fact]
+    public void LoadSubtitleKeepsNotesAndRegionsBeforeTheSecondCue()
+    {
+        var vtt = string.Join(Environment.NewLine,
+            "WEBVTT", "", "00:00:01.000 --> 00:00:02.000", "One", "",
+            "NOTE", "WEBVTT", "A note", "",
+            "WEBVTT", "", "REGION", "id:bottom", "",
+            "STYLE", "::cue(.guest) { color: cyan; }", "",
+            "00:00:04.000 --> 00:00:06.000 region:bottom", "<c.guest>Two</c>");
+
+        var subtitle = LoadWebVttSubtitle(vtt);
+
+        Assert.Contains("NOTE" + Environment.NewLine + "WEBVTT" + Environment.NewLine + "A note", subtitle.Header);
+        Assert.Contains("REGION" + Environment.NewLine + "id:bottom", subtitle.Header);
+        Assert.Equal("One", subtitle.Paragraphs[0].Text);
+        new WebVTT().RemoveNativeFormatting(subtitle, new SubRip());
+        Assert.Equal("<font color=\"cyan\">Two</font>", subtitle.Paragraphs[1].Text);
+    }
+
+    [Theory]
+    [InlineData("WEBVTT")]
+    [InlineData("WEBVTT\nKind: captions\nLanguage: en\n")]
+    [InlineData("WEBVTT - part 2\nX-TIMESTAMP-MAP=MPEGTS:0,LOCAL:00:00:00.000\n")]
+    [InlineData("WEBVTT\tpart 2\nLanguage: en\n")]
+    public void LoadSubtitleSkipsJoinedHeaderWithoutBlankSeparator(string header)
+    {
+        var subtitle = LoadWebVttSubtitle(
+            "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nOne\n" + header +
+            "\n00:00:03.000 --> 00:00:04.000\nTwo");
+
+        Assert.Equal(new[] { "One", "Two" }, subtitle.Paragraphs.Select(p => p.Text));
+    }
+
+    [Fact]
+    public void LoadSubtitleKeepsSignatureWithinCueText()
+    {
+        var subtitle = LoadWebVttSubtitle(
+            "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nWEBVTT\nis a subtitle format.");
+
+        Assert.Equal("WEBVTT" + Environment.NewLine + "is a subtitle format.", subtitle.Paragraphs.Single().Text);
+    }
+
+    [Theory]
+    [InlineData(true, 21_000)]
+    [InlineData(false, 11_000)]
+    public void LoadSubtitleHandlesTimestampMapAfterSingleLineBreak(bool useMap, int expectedStart)
+    {
+        var vtt = string.Join(Environment.NewLine,
+            "WEBVTT", "", "00:00:01.000 --> 00:00:02.000", "One",
+            "WEBVTT", "X-TIMESTAMP-MAP=MPEGTS:900000,LOCAL:00:00:00.000", "",
+            "00:00:11.000 --> 00:00:12.000", "Two");
+
+        var settings = Configuration.Settings.SubtitleSettings;
+        var original = settings.WebVttUseMultipleXTimestampMap;
+        var originalMap = settings.WebVttUseXTimestampMap;
+        try
+        {
+            settings.WebVttUseXTimestampMap = true;
+            settings.WebVttUseMultipleXTimestampMap = useMap;
+            var subtitle = LoadWebVttSubtitle(vtt);
+
+            Assert.Equal("One", subtitle.Paragraphs[0].Text);
+            Assert.Equal("Two", subtitle.Paragraphs[1].Text);
+            Assert.Equal(expectedStart, subtitle.Paragraphs[1].StartTime.TotalMilliseconds);
+        }
+        finally
+        {
+            settings.WebVttUseMultipleXTimestampMap = original;
+            settings.WebVttUseXTimestampMap = originalMap;
+        }
+    }
+
     [Fact]
     public void LoadSubtitleSupportsHourlessEndTimestamp()
     {
@@ -87,6 +230,109 @@ public class WebVttTest
         Assert.Equal("Second cue", subtitle.Paragraphs[1].Text);
         Assert.Equal(11000, subtitle.Paragraphs[1].StartTime.TotalMilliseconds);
         Assert.Equal(14000, subtitle.Paragraphs[1].EndTime.TotalMilliseconds);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ToTextKeepsInlineTimestamps(bool numbered)
+    {
+        const string cue = "One<00:02.000><c> two</c><00:00:03.250> three";
+        var subtitle = LoadWebVttSubtitle("WEBVTT\n\n00:00:01.000 --> 00:00:05.000\n" + cue);
+        SubtitleFormat format = numbered ? new WebVTTFileWithLineNumber() : new WebVTT();
+
+        Assert.Contains(cue, format.ToText(subtitle, string.Empty));
+    }
+
+    [Fact]
+    public void RemoveNativeFormattingStripsInlineTimestampsWithOrWithoutHours()
+    {
+        var subtitle = LoadWebVttSubtitle("WEBVTT\n\n00:00:01.000 --> 00:00:05.000\nOne<00:02.000> two<00:00:03.250> three");
+
+        new WebVTT().RemoveNativeFormatting(subtitle, new SubRip());
+
+        Assert.Equal("One two three", Assert.Single(subtitle.Paragraphs).Text);
+    }
+
+    [Fact]
+    public void ToTextEscapesNonTimestampAngleBracketsNextToAnInlineTimestamp()
+    {
+        var subtitle = LoadWebVttSubtitle("WEBVTT\n\n00:00:01.000 --> 00:00:05.000\n<1:2.3> <00:60.000> <00:02.000>2 < 3");
+
+        Assert.Contains("&lt;1:2.3&gt; &lt;00:60.000&gt; <00:02.000>2 &lt; 3", new WebVTT().ToText(subtitle, string.Empty));
+    }
+
+    [Fact]
+    public void EscapedInlineTimestampRemainsVisibleOnSaveAndConversion()
+    {
+        const string cue = "Show &lt;00:02.000&gt; &amp; &lt;00:00:03.250&gt;";
+        var subtitle = LoadWebVttSubtitle("WEBVTT\n\n00:00:01.000 --> 00:00:05.000\n" + cue);
+        var format = new WebVTT();
+
+        Assert.Contains(cue, format.ToText(subtitle, string.Empty));
+        format.RemoveNativeFormatting(subtitle, new SubRip());
+        Assert.Equal("Show <00:02.000> & <00:00:03.250>", Assert.Single(subtitle.Paragraphs).Text);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void NumberedAndPlainWebVttKeepLiteralAndNativeTimestampsSeparate(bool numbered)
+    {
+        const string cue = "Show &lt;00:02.000&gt; <00:02.500>and &#60;00:03.000&#62;";
+        var header = numbered ? "WEBVTT FILE\n\n1" : "WEBVTT\n";
+        var subtitle = LoadWebVttSubtitle(header + "\n00:00:01.000 --> 00:00:05.000\n" + cue, numbered);
+        SubtitleFormat source = numbered ? new WebVTTFileWithLineNumber() : new WebVTT();
+        SubtitleFormat other = numbered ? new WebVTT() : new WebVTTFileWithLineNumber();
+        const string expected = "Show &lt;00:02.000&gt; <00:02.500>and &lt;00:03.000&gt;";
+        Assert.Contains(expected, source.ToText(subtitle, string.Empty));
+        source.RemoveNativeFormatting(subtitle, other);
+        var converted = other.ToText(subtitle, string.Empty);
+        Assert.Contains(expected, converted);
+        var reopened = LoadWebVttSubtitle(converted, !numbered);
+        other.RemoveNativeFormatting(reopened, new SubRip());
+        Assert.Equal("Show <00:02.000> and <00:03.000>", Assert.Single(reopened.Paragraphs).Text);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SubRipTimestampsStayVisibleWhenExportedToWebVtt(bool numbered)
+    {
+        const string cue = "Show <00:02.000> and <00:00:03.500>";
+        var lines = new List<string> { "1", "00:00:01,000 --> 00:00:05,000", cue };
+        SubtitleFormat target = numbered ? new WebVTTFileWithLineNumber() : new WebVTT();
+        const string expected = "Show &lt;00:02.000&gt; and &lt;00:00:03.500&gt;";
+        Assert.Contains(expected, target.ToText(Subtitle.Parse(lines, ".srt"), string.Empty));
+
+        var source = new SubRip();
+        var subtitle = new Subtitle();
+        source.LoadSubtitle(subtitle, lines, "test.srt");
+        source.RemoveNativeFormatting(subtitle, target);
+        var output = target.ToText(subtitle, string.Empty);
+        Assert.Contains(expected, output);
+        var reopened = LoadWebVttSubtitle(output, numbered);
+        target.RemoveNativeFormatting(reopened, source);
+        Assert.Equal(cue, Assert.Single(reopened.Paragraphs).Text);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TimingsAddedAfterSwitchingFromSubRipAreNativeWebVtt(bool numbered)
+    {
+        var lines = new List<string> { "1", "00:00:01,000 --> 00:00:05,000", "Show <00:02.000>" };
+        var subtitle = Subtitle.Parse(lines, ".srt");
+        SubtitleFormat target = numbered ? new WebVTTFileWithLineNumber() : new WebVTT();
+
+        subtitle.OriginalFormat.RemoveNativeFormatting(subtitle, target);
+        subtitle.Paragraphs[0].Text += " <00:03.000>now";
+
+        var output = target.ToText(subtitle, string.Empty);
+        Assert.Contains("Show &lt;00:02.000&gt; <00:03.000>now", output);
+        var reopened = LoadWebVttSubtitle(output, numbered);
+        target.RemoveNativeFormatting(reopened, new SubRip());
+        Assert.Equal("Show <00:02.000> now", Assert.Single(reopened.Paragraphs).Text);
     }
 
     [Fact]

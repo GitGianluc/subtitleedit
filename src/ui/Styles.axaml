@@ -38,18 +38,20 @@
         <Setter Property="Background" Value="{DynamicResource ListBoxItemSelectedUnfocusedBackgroundBrush}"/>
     </Style>
 
-    <!-- SyntaxHighlightingTextBox: a copy of the Fluent TextBox template (Avalonia 12.1.0) with the
+    <!-- SyntaxHighlightingTextBox: a copy of the Fluent 2 TextBox template (Avalonia 12.2.2) with the
          default TextPresenter replaced by SyntaxHighlightingTextPresenter. Part names are kept so the
          Fluent focus/pointerover/disabled styles still target this template. Compare with
-         https://github.com/AvaloniaUI/Avalonia/blob/master/src/Avalonia.Themes.Fluent/Controls/TextBox.xaml
+         https://github.com/AvaloniaUI/Avalonia/blob/master/src/Avalonia.Themes.Fluent2/Controls/TextBox.axaml
          when upgrading Avalonia. -->
-    <Style Selector=":is(TextBox):syntaxHighlighting">
+    <!-- The plain subtitle editor uses this presenter for RTL line breaks, without tag colors. -->
+    <Style Selector=":is(TextBox):syntaxHighlighting, :is(TextBox).subtitle-editor">
         <Setter Property="Template">
             <ControlTemplate>
                 <DataValidationErrors>
                     <Panel>
                         <Border Name="PART_BorderElement"
                                 Background="{TemplateBinding Background}"
+                                BackgroundSizing="InnerBorderEdge"
                                 BorderBrush="{TemplateBinding BorderBrush}"
                                 BorderThickness="{TemplateBinding BorderThickness}"
                                 CornerRadius="{TemplateBinding CornerRadius}"
@@ -69,6 +71,7 @@
                                            Margin="{TemplateBinding Padding}">
                                     <TextBlock Name="PART_FloatingPlaceholder"
                                                Foreground="{TemplateBinding PlaceholderForeground}"
+                                               Margin="0,0,0,4"
                                                IsVisible="False"
                                                Text="{TemplateBinding PlaceholderText}"
                                                DockPanel.Dock="Top" />

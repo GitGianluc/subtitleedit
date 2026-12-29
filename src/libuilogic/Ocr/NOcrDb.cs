@@ -73,6 +73,7 @@ public class NOcrDb
         _swedish = db._swedish;
         _norwegian = db._norwegian;
         _slovenian = db._slovenian;
+        _polish = db._polish;
         _german = db._german;
         _french = db._french;
         _english = db._english;
@@ -687,16 +688,6 @@ public class NOcrDb
     {
         var bitmap = item.NikseBitmap!;
         var scaled = bitmap.Width != match.Width || bitmap.Height != match.Height;
-        // Context may break a tie between identical bars, but must preserve a distinct trained glyph.
-        if (!scaled && IsMatch(bitmap, match, 0))
-        {
-            var alternative = match.Text == "I" ? "l" : "I";
-            if (GetExactMatchSingle(bitmap, match.MarginTop, requiredText: alternative) == null)
-            {
-                return match;
-            }
-        }
-
         var index = list.IndexOf(item);
         if (index < 0)
         {
@@ -705,6 +696,66 @@ public class NOcrDb
 
         string Adjacent(int offset) => GetAdjacentText(parentBitmap, list, index + offset, topMargin, deepSeek, maxWrongPixels, lastDitch, italicFactor);
         string BeyondBars(int direction) => SkipBars(parentBitmap, list, index, direction, topMargin, deepSeek, maxWrongPixels, lastDitch, italicFactor);
+
+        // A solid vertical stroke has no shape information to distinguish I
+        // from l, even when only one of them was trained at this exact size.
+        if ((_french || _german) && !match.Italic && bitmap.Width * 4 <= bitmap.Height &&
+            IsSolidBar(bitmap))
+        {
+            if (_german && match.Text == "l" && Adjacent(-1) is "" or "-" or "–" or "—" or "\"" &&
+                Adjacent(1) is "c" or "C" && Adjacent(2) == "h" && Adjacent(3) is "" or "." or "," or "!" or "?")
+            {
+                return new NOcrChar(match) { Text = "I" };
+            }
+
+            // The second stroke of French "Ils" can be a capital I in
+            // the database. Require a short plural s and a word boundary.
+            if (_french && match.Text == "I" && Adjacent(-1) == "I" && Adjacent(-2) is "" or "-" or "–" or "—" &&
+                Adjacent(1) is "s" or "S" && list[index + 1].Top > item.Top + bitmap.Height / 8 &&
+                Adjacent(2) == "" && IsSentenceStart(parentBitmap, list, index - 1, topMargin, deepSeek, maxWrongPixels, lastDitch, italicFactor))
+            {
+                return new NOcrChar(match) { Text = "l" };
+            }
+
+            // Only a sentence-initial pair followed by a word, not a Roman
+            // numeral after a name or the last two strokes of III.
+            if (_french && match.Text == "I" && Adjacent(-1) == "I" && Adjacent(-2) is "" or "-" or "–" or "—" &&
+                index + 2 < list.Count && list[index + 1].SpecialCharacter == " " &&
+                Adjacent(2) is { Length: > 0 } word && (char.IsLower(word[0]) ||
+                 char.IsUpper(word[0]) && list[index + 2].Top > item.Top + bitmap.Height / 8) &&
+                (index == 1 || list[index - 2].SpecialCharacter == Environment.NewLine ||
+                 Adjacent(-2) != "" || IsSentenceStart(parentBitmap, list, index, topMargin, deepSeek, maxWrongPixels, lastDitch, italicFactor)))
+            {
+                return new NOcrChar(match) { Text = "l" };
+            }
+        }
+
+        // A word in English can start with Ipp (Ippei), but not lpp.
+        // Require two actual descenders so a capital abbreviation stays intact.
+        if (_english && match.Text == "l" && !match.Italic && bitmap.Width * 3 <= bitmap.Height &&
+            index + 3 < list.Count && HangsBelowBaseline(list[index + 1]) && HangsBelowBaseline(list[index + 2]) &&
+            IsSolidBar(bitmap, allowedMissingCorners: 2) && Adjacent(-1) is "" or "-" or "–" or "—" &&
+            Adjacent(1) is "p" or "P" && Adjacent(2) is "p" or "P" && Adjacent(3) is "a" or "e" or "i" or "o" or "u" &&
+            OcrCharacters.Any(c => c.Text == "I"))
+        {
+            return new NOcrChar(match) { Text = "I" };
+        }
+
+        // Context may break a tie between identical bars, but must preserve a distinct trained glyph.
+        if (!scaled && IsMatch(bitmap, match, 0))
+        {
+            var alternative = match.Text == "I" ? "l" : "I";
+            // Some English and Spanish fonts use an identical plain stroke for I and l.
+            // A rounded corner can leave a single unfilled pixel. Let the
+            // existing word rules decide instead of training a competing bar
+            // that would also match other fonts when scaled.
+            var plainStroke = (_english && match.Text == "I" || _spanish && match.Text == "l") && !match.Italic &&
+                              bitmap.Width * 4 <= bitmap.Height && IsSolidBar(bitmap, allowedMissingCorners: 1);
+            if (!plainStroke && GetExactMatchSingle(bitmap, match.MarginTop, requiredText: alternative) == null)
+            {
+                return match;
+            }
+        }
 
         var text = match.Text;
         var previous = BeyondBars(-1);
@@ -731,7 +782,8 @@ public class NOcrDb
         {
             text = "l";
         }
-        else if (_spanish && previous.Length == 0 && BeyondBars(1) is "a" or "e" or "o" or "u" or "U" or "í" &&
+        else if (_spanish && (previous.Length == 0 && BeyondBars(1) is "a" or "e" or "o" or "u" or "U" or "í" ||
+                              previous == "A" && BeyondBars(1) is "í" or "Í") &&
                  (Adjacent(-1) is "I" or "l" || Adjacent(1) is "I" or "l"))
         {
             text = "l";
@@ -753,7 +805,9 @@ public class NOcrDb
             var next = BeyondBars(1);
             // A short o or s can still be uppercase in the raw matches
             // ("CIOVer", "groWIS"). Use its height before the case fixer runs.
-            var shortNeighbor = _english && next is "O" or "0" or "S" && Adjacent(1) == next &&
+            var shortNeighbor = (_english && next is "O" or "0" or "S" ||
+                                 _italian && previous == "A" && next == "Z") &&
+                                Adjacent(1) == next &&
                                 list[index + 1].Top > item.Top + bitmap.Height / 8;
             // In "All", skipping both bars leaves no following letter.
             if (_spanish && previous is "É" or "A" or "E" && Adjacent(-2) == "" &&
@@ -929,22 +983,45 @@ public class NOcrDb
         return text != match.Text && OcrCharacters.Any(c => c.Text == text) ? new NOcrChar(match) { Text = text } : match;
     }
 
+    private static bool IsSolidBar(NikseBitmap2 bitmap, int allowedMissingCorners = 0)
+    {
+        for (var y = 0; y < bitmap.Height; y++)
+        {
+            for (var x = 0; x < bitmap.Width; x++)
+            {
+                if (bitmap.GetAlpha(x, y) <= 150)
+                {
+                    if (allowedMissingCorners > 0 && (x == 0 || x == bitmap.Width - 1) && (y == 0 || y == bitmap.Height - 1))
+                    {
+                        allowedMissingCorners--;
+                        continue;
+                    }
+
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
     private bool StartsWithFrenchOrDutchCapitalI(string after)
     {
         // Neighbours are raw matches. A short v can still read as V.
         var word = new string(after.TakeWhile(char.IsLetter).ToArray()).Replace('V', 'v');
         return word is ['n', 'd' or 'v' or 'u', ..] or ['r', 'e', 'n', ..] ||
                _french && word is "ci" or ['n', 's' or 'c' or 't', ..] or ['m', 'p', ..] or ['d', 'e', 'n', ..] or "rak" ||
-               _dutch && word is "Q" or "edere" or "edereen" or "emand";
+               _dutch && word is "Q" or "edere" or "edereen" or "emand" or ['n', 't', ..];
     }
 
     // A Spanish word cannot start with l followed by these consonant
     // clusters. Keep real l + vowel words, ll and foreign contractions.
     private static bool IsSpanishCapitalIWord(string after)
     {
-        var word = new string(after.TakeWhile(char.IsLetter).ToArray()).Replace('S', 's').Replace('V', 'v');
+        var word = new string(after.TakeWhile(char.IsLetter).ToArray()).Replace('S', 's').Replace('V', 'v').Replace('Ó', 'ó');
         return word is "d" or "r" or "owa" ||
                word is ['d' or 'g' or 'm' or 'n' or 'r' or 's', 'a' or 'e' or 'i' or 'o' or 'u' or 'á' or 'é' or 'í' or 'ó' or 'ú', ..] ||
+               word is ['g', 'l', ..] or ['s', 'b', ..] ||
                word is ['n', 'c' or 'd' or 'f' or 'g' or 'm' or 's' or 't' or 'v', ..] or ['m', 'p' or 'b', ..];
     }
 
@@ -954,6 +1031,7 @@ public class NOcrDb
     {
         var word = new string(after.TakeWhile(char.IsLetter).ToArray()).ToLowerInvariant();
         return word is ['n', 'c' or 'd' or 'f' or 'g' or 'j' or 'l' or 'm' or 'n' or 'p' or 'q' or 's' or 't' or 'v', ..]
+            or ['n', 'e', 'r', 't', ..]
             or ['m', 'b' or 'm' or 'p', ..] or ['r', 'a' or 'e' or 'i' or 'o' or 'u', ..]
             or ['s', 'l' or 'i' or 's' or 't', ..] or ['t', 'a', 'l', ..]
             or ['m', 'a', 'g', ..] or ['t', 'e', 'm', ..] or ['c', 'h', 'i', ..] or ['d', 'a', ..]
@@ -2685,16 +2763,13 @@ public class NOcrDb
                 }
 
                 var budget = Math.Min(candidateAllowed, areaErrorCap);
-                if (best != null)
-                {
-                    // A candidate can only win with a lower share than the best so far, and its
-                    // share is at least errors / (all its points), so stop counting once that
-                    // bound reaches the best share.
-                    var maxPoints = CountPointsUpperBound(oc, bitmap.Width, bitmap.Height);
-                    budget = Math.Min(budget, (int)Math.Ceiling((bestRate + CaseTwinRateMargin) * maxPoints) - 1);
-                }
 
-                if (TryCountErrors(bitmap, oc, budget, out var errors, out var points) && points > 0)
+                // A candidate can only win with a lower share than the best so far, and its share
+                // is at least errors / (all its points). Check that after counting: the point
+                // bound scales every line of the entry, which costs more than the counting it
+                // could cut short, as most candidates exceed the plain budget within a few lines.
+                if (TryCountErrors(bitmap, oc, budget, out var errors, out var points) && points > 0 &&
+                    (best == null || errors < (bestRate + CaseTwinRateMargin) * CountPointsUpperBound(oc, bitmap.Width, bitmap.Height)))
                 {
                     var rate = errors / (double)points;
                     if (IsCaseTwinLetter(oc.Text))
@@ -2910,6 +2985,14 @@ public class NOcrDb
         // Allow about twice the size per axis, as between a DVD and a Blu-ray rendering.
         var area = bitmap.Width * bitmap.Height;
         var ocArea = oc.Width * oc.Height;
+        // A three-pixel dot has too little detail to distinguish a period from
+        // the head of a comma when scaled up. Keep these dots at native size.
+        if (oc.Text == "." && oc.Width <= 3 && oc.Height <= 3 &&
+            (bitmap.Width != oc.Width || bitmap.Height != oc.Height))
+        {
+            return false;
+        }
+
         var smallArea = Math.Min(area, ocArea);
         if (smallArea < SmallGlyphAreaLimit && Math.Max(area, ocArea) > smallArea * SmallGlyphMaxAreaRatio)
         {

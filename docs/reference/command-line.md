@@ -11,7 +11,7 @@
 - **OCR for image-based sources** via seven engines (Tesseract subprocess, nOCR built-in, BinaryOCR built-in, Ollama HTTP, llama.cpp HTTP with automatic server start, PaddleOCR subprocess, Apple Vision built into macOS).
 - **Auto-translate** via local LLMs (llama.cpp with automatic server start, Ollama, LM Studio — each also as an *advanced* engine that translates in batches with context, a synopsis and a glossary), any OpenAI-compatible API, DeepL, or self-hosted services (LibreTranslate, NLLB).
 - **Image-based output** — Blu-Ray sup, BDN-XML, DOST, FCP (Final Cut Pro + image), D-Cinema interop / SMPTE 2014 (also as a DCP-ready SMPTE MXF track file), images-with-time-code.
-- **Operations pipeline** — offset, fps change, change-speed, renumber, adjust-duration, fix-common-errors, merge/split, balance, redo casing, RTL fixes, multiple-replace, custom-text format, plain text.
+- **Operations pipeline** — offset, fps change, change-speed, adjust-duration, fix-common-errors, merge/split, balance, redo casing, RTL fixes, multiple-replace, renumber, custom-text format, plain text.
 - **Cross-platform** — Windows, Linux, macOS. The released binaries are self-contained, so no .NET installation is needed; no display or GUI either.
 
 ## Installation
@@ -164,7 +164,7 @@ seconv lint *.srt --json             # CI-friendly: exit 1 on any issue
 | `--target-fps:<rate>` | Target frame rate (with `--fps`, calls `Subtitle.ChangeFrameRate`) |
 | `--adjust-duration:<ms>` | Add/subtract milliseconds to each paragraph's duration |
 | `--change-speed:<percent>` | Scale all times by 100/percent (e.g. `125` = 1.25× faster). Must be > 0 |
-| `--renumber:<n>` | Renumber paragraphs starting at `n` |
+| `--renumber:<n>` | Renumber paragraphs starting at `n`. Applied last, so lines removed, merged or split by other options do not leave gaps or reset the start number |
 
 ### Format-specific
 
@@ -611,7 +611,7 @@ seconv movie.srt subrip --translate-to:de --translate-engine:openai-compatible-a
 
 | Option | Description |
 |---|---|
-| `--multiple-replace:<path>` | Multiple-replace rules applied per paragraph after operations. Accepts the legacy SE *MultipleSearchAndReplaceGroups* XML **and** the file the SE5 GUI exports from *Edit → Multiple replace → export* — either `.template` (JSON) or `.csv`. Supports case-insensitive, `CaseSensitive`, and `RegularExpression` rules; only active rules are applied. The format is chosen by extension, then by content |
+| `--multiple-replace:<path>` | Multiple-replace rules applied per paragraph after operations. Accepts the legacy SE *MultipleSearchAndReplaceGroups* XML **and** the file the SE5 GUI exports from *Edit → Multiple replace → export* — either `.template` (JSON) or `.csv`. Supports case-insensitive, `CaseSensitive`, and `RegularExpression` rules; only active rules are applied. A cue the rules leave without text is deleted, as in Batch convert; a cue that was already empty is kept. The format is chosen by extension, then by content |
 | `--custom-format:<path.xml>` | SE *CustomFormatItem* XML (use with `--format customtext`) |
 | `--settings:<path.json>` | JSON file overlaying `Configuration.Settings` (general / tools / removeTextForHearingImpaired) plus image-output styling (exportImages). Optional `profiles` map for named overlays. The `tools` section also carries the auto-translate prompts (`llamaCppPrompt`, `ollamaPrompt`, `lmStudioPrompt`), so a `profiles` entry can hold a per-target-language prompt. `tools.llamaCppAdvanced` holds the advanced translate engines' settings (see [Advanced local engines](#advanced-local-engines)). `tools.ocrUseWordSplitList: true` lets *Fix common OCR errors* split run-together words via the word split list (off by default, as in the GUI, because it also splits valid words missing from the dictionary) |
 | `--profile:<name>` | Selects a named overlay from the settings file's `profiles` map. Requires `--settings` |
@@ -818,7 +818,7 @@ seconv *.srt subrip --settings:my.json --profile:broadcast --remove-text-for-hi
 
 ## Operations
 
-Operations run after the structural transforms (offset, fps, renumber, adjust-duration, change-speed) in a fixed, sensible order regardless of where they appear on the command line:
+Operations run after the structural transforms (offset, fps, change-speed, adjust-duration) in a fixed, sensible order regardless of where they appear on the command line. `--renumber` is applied after all of them:
 
 | Option | Description |
 |---|---|
@@ -845,7 +845,7 @@ Operations run after the structural transforms (offset, fps, renumber, adjust-du
 | `--remove-formatting` | Remove **all** formatting tags |
 | `--remove-formatting-rules:<list>` | Remove only some kinds of formatting (CSV; supports `all,-RuleId`) |
 | `--remove-line-breaks` | Remove line breaks |
-| `--remove-text-for-hi` | Remove text for hearing impaired |
+| `--remove-text-for-hi` | Remove text for hearing impaired. What is removed comes from `removeTextForHearingImpaired` in `--settings`; `removeInterjections` uses the built-in list for the detected language (da, de, en, es, et, fr, it, nb, nl, pl, sv) |
 | `--remove-unicode-control-chars` | Remove Unicode bidi control characters (LRM, RLM, embeddings, overrides) and turn no-break spaces into spaces, like the UI command |
 | `--reverse-rtl-start-end` | Reverse RTL start/end |
 | `--split-long-lines` | Split long lines |

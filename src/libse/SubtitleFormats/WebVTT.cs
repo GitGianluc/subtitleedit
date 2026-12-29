@@ -14,6 +14,10 @@ namespace Nikse.SubtitleEdit.Core.SubtitleFormats
     /// </summary>
     public partial class WebVTT : SubtitleFormat
     {
+        // Shared by the cue reader, writers and syntax highlighting. Hours are optional.
+        public const string InlineTimestampPattern = @"(?:[0-9]{2,}:)?[0-5][0-9]:[0-5][0-9]\.[0-9]{3}";
+        private const string EscapedTimestamp = @"(?:&lt;|&#0*60;|&#[xX]0*3[cC];)(" + InlineTimestampPattern + @")(?:&gt;|&#0*62;|&#[xX]0*3[eE];|>)";
+
 #if NET7_0_OR_GREATER
         [GeneratedRegex(@"^-?\d+:-?\d+:-?\d+\.-?\d+\s*-->\s*-?\d+:-?\d+:-?\d+\.-?\d+")]
         private static partial Regex RegexTimeCodesGen();
@@ -39,9 +43,13 @@ namespace Nikse.SubtitleEdit.Core.SubtitleFormats
         private static partial Regex RegexRemoveCTagsGen();
         private static readonly Regex RegexRemoveCTags = RegexRemoveCTagsGen();
 
-        [GeneratedRegex(@"\<\d+:\d+:\d+\.\d+\>")] // <00:00:10.049>
-        private static partial Regex RegexRemoveTimeCodesGen();
-        private static readonly Regex RegexRemoveTimeCodes = RegexRemoveTimeCodesGen();
+        [GeneratedRegex("<" + InlineTimestampPattern + ">")]
+        private static partial Regex RegexInlineTimestampGen();
+        private static readonly Regex RegexInlineTimestamp = RegexInlineTimestampGen();
+
+        [GeneratedRegex(EscapedTimestamp)]
+        private static partial Regex RegexEscapedTimestampGen();
+        private static readonly Regex RegexEscapedTimestamp = RegexEscapedTimestampGen();
 
         [GeneratedRegex(@"(\{\\an\d\})[\s\r\n]+")]
         private static partial Regex RegexTagsPlusWhiteSpaceGen();
@@ -57,7 +65,8 @@ namespace Nikse.SubtitleEdit.Core.SubtitleFormats
         private static readonly Regex RegexTimeCodesEndShort = new Regex(@"^-?\d+:-?\d+:-?\d+\.-?\d+\s*-->\s*-?\d+:-?\d+\.-?\d+", RegexOptions.Compiled);
         private static readonly Regex RegexShortArrow = new Regex(@"-->\s*", RegexOptions.Compiled);
         private static readonly Regex RegexRemoveCTags = new Regex(@"\</?c([a-zA-Z\._\-\d%#]*)\>", RegexOptions.Compiled);
-        private static readonly Regex RegexRemoveTimeCodes = new Regex(@"\<\d+:\d+:\d+\.\d+\>", RegexOptions.Compiled); // <00:00:10.049>
+        private static readonly Regex RegexInlineTimestamp = new Regex("<" + InlineTimestampPattern + ">", RegexOptions.Compiled);
+        private static readonly Regex RegexEscapedTimestamp = new Regex(EscapedTimestamp, RegexOptions.Compiled);
         private static readonly Regex RegexTagsPlusWhiteSpace = new Regex(@"(\{\\an\d\})[\s\r\n]+", RegexOptions.Compiled);
         private static readonly Regex RegexCueLine = new Regex(@"::cue\(([a-zA-Z\._\-\d%#]*)\)\s*{", RegexOptions.Compiled);
 #endif
@@ -139,7 +148,7 @@ namespace Nikse.SubtitleEdit.Core.SubtitleFormats
                     }
                 }
 
-                sb.AppendLine(string.Format(paragraphWriteFormat, start, end, positionInfo, FormatText(p), style, Environment.NewLine));
+                sb.AppendLine(string.Format(paragraphWriteFormat, start, end, positionInfo, FormatText(p, subtitle), style, Environment.NewLine));
             }
 
             return sb.ToString().Trim();
@@ -211,13 +220,17 @@ namespace Nikse.SubtitleEdit.Core.SubtitleFormats
             return (" " + positionInfo).TrimEnd();
         }
 
-        internal static string FormatText(Paragraph p)
+        internal static string FormatText(Paragraph p, Subtitle subtitle)
         {
             var text = Utilities.RemoveSsaTags(p.Text);
             text = text.RemoveRecursiveLineBreaks();
             text = ColorHtmlToWebVtt(text);
-            text = EscapeEncodeText(text);
-            return text;
+            // Direct exports can bypass conversion, so distinguish them from editing
+            // an already converted WebVTT document that still has its source format.
+            var source = subtitle.OriginalFormat;
+            var allowTimestamps = source == null || source is WebVTT || source is WebVTTFileWithLineNumber ||
+                                  subtitle.Header?.StartsWith("WEBVTT", StringComparison.Ordinal) == true;
+            return EscapeEncodeText(text, allowTimestamps);
         }
 
         public override void LoadSubtitle(Subtitle subtitle, List<string> lines, string fileName)
@@ -228,9 +241,8 @@ namespace Nikse.SubtitleEdit.Core.SubtitleFormats
             var hadEmptyLine = false;
             var numbers = 0;
             double addSeconds = 0;
-            var noteOn = false;
-            var styleOn = false;
-            var regionOn = false;
+            var inBlock = false;
+            var inHeader = true;
             var header = new StringBuilder();
             header.AppendLine("WEBVTT");
             header.AppendLine();
@@ -254,43 +266,42 @@ namespace Nikse.SubtitleEdit.Core.SubtitleFormats
                     continue;
                 }
 
-                if (index > 0 && string.IsNullOrEmpty(lines[index - 1]) &&
-                    (line == "NOTE" || line.StartsWith("NOTE ", StringComparison.Ordinal)))
+                var afterBlankLine = index > 0 && string.IsNullOrEmpty(lines[index - 1]);
+                var signature = line == "WEBVTT" || line.StartsWith("WEBVTT ", StringComparison.Ordinal) ||
+                                line.StartsWith("WEBVTT\t", StringComparison.Ordinal);
+                // Some concatenated segments have only a single newline before the signature.
+                // Require a recognizable boundary so ordinary cue text can still start with WEBVTT.
+                if (!inBlock && signature &&
+                    (afterBlankLine || isNextTimeCode ||
+                     (line == "WEBVTT" && string.IsNullOrEmpty(next)) ||
+                     next.StartsWith("X-TIMESTAMP-MAP=", StringComparison.OrdinalIgnoreCase) ||
+                     next.StartsWith("Kind:", StringComparison.OrdinalIgnoreCase) ||
+                     next.StartsWith("Language:", StringComparison.OrdinalIgnoreCase)))
                 {
-                    noteOn = true;
+                    inHeader = true;
+                    continue;
+                }
+
+                // The first cue is pending until the next timestamp. Treat STYLE and REGION
+                // as blocks only in a header, and never as blocks just before a timing line.
+                var isNote = afterBlankLine && (line == "NOTE" || line.StartsWith("NOTE ", StringComparison.Ordinal));
+                var isMetadata = inHeader && !isNextTimeCode &&
+                    (line == "STYLE" || line.StartsWith("STYLE ", StringComparison.Ordinal) ||
+                     line == "REGION" || line.StartsWith("REGION ", StringComparison.Ordinal));
+                if (isNote || isMetadata)
+                {
+                    inBlock = true;
                     if (subtitle.Paragraphs.Count == 0)
                     {
                         header.AppendLine();
                         header.AppendLine();
                     }
                 }
-                else if ((line == "STYLE" || line.StartsWith("STYLE ", StringComparison.Ordinal)) && subtitle.Paragraphs.Count == 0)
-                {
-                    styleOn = true;
-                    header.AppendLine();
-                    header.AppendLine();
-                }
-                else if ((line == "REGION" || line.StartsWith("REGION ", StringComparison.Ordinal)) && subtitle.Paragraphs.Count == 0)
-                {
-                    regionOn = true;
-                    header.AppendLine();
-                    header.AppendLine();
-                }
 
-                if (styleOn && !string.IsNullOrEmpty(line))
+                if (inBlock && !string.IsNullOrEmpty(line))
                 {
-                    header.AppendLine(line);
-                    continue;
-                }
-
-                if (regionOn && !string.IsNullOrEmpty(line))
-                {
-                    header.AppendLine(line);
-                    continue;
-                }
-
-                if (noteOn && !string.IsNullOrEmpty(line))
-                {
+                    // Consume later segments' blocks too, but keep the original limit on
+                    // what goes into the single output header. Styles there apply to all cues.
                     if (subtitle.Paragraphs.Count == 0)
                     {
                         header.AppendLine(line);
@@ -299,26 +310,14 @@ namespace Nikse.SubtitleEdit.Core.SubtitleFormats
                     continue;
                 }
 
-                if (index > 1)
+                inBlock = false;
+                if (index > 1 && Configuration.Settings.SubtitleSettings.WebVttUseMultipleXTimestampMap &&
+                    line.StartsWith("X-TIMESTAMP-MAP=", StringComparison.OrdinalIgnoreCase) &&
+                    line.IndexOf("MPEGTS:", StringComparison.OrdinalIgnoreCase) > 0)
                 {
-                    if (Configuration.Settings.SubtitleSettings.WebVttUseMultipleXTimestampMap &&
-                        line.StartsWith("X-TIMESTAMP-MAP=", StringComparison.OrdinalIgnoreCase) &&
-                        line.IndexOf("MPEGTS:", StringComparison.OrdinalIgnoreCase) > 0)
-                    {
-                        addSeconds = GetXTimeStampSeconds(line);
-                        continue;
-                    }
-
-                    if (line == "WEBVTT")
-                    {
-                        // badly formatted web vtt file
-                        continue;
-                    }
+                    addSeconds = GetXTimeStampSeconds(line);
+                    continue;
                 }
-
-                noteOn = false;
-                styleOn = false;
-                regionOn = false;
 
                 var s = line;
                 var isTimeCode = line.Contains("-->");
@@ -350,6 +349,7 @@ namespace Nikse.SubtitleEdit.Core.SubtitleFormats
                 }
                 else if (isTimeCode && RegexTimeCodes.IsMatch(s.TrimStart()))
                 {
+                    inHeader = false;
                     if (p != null)
                     {
                         p.Text = p.Text.TrimEnd();
@@ -387,10 +387,10 @@ namespace Nikse.SubtitleEdit.Core.SubtitleFormats
                           RegexTimeCodesEndShort.IsMatch(next) ||
                           RegexTimeCodes.IsMatch(next)))
                 {
-                    // can both be number or an "identifier" which can be text
-                    numbers++;
+                    // Numeric IDs were counted above. A text ID does not make this a numbered file.
+                    continue;
                 }
-                else if (p != null)
+                else if (p != null && !inHeader)
                 {
                     var text = positionInfo + line.Trim();
                     if (string.IsNullOrEmpty(text))
@@ -841,6 +841,10 @@ namespace Nikse.SubtitleEdit.Core.SubtitleFormats
 
         public override void RemoveNativeFormatting(Subtitle subtitle, SubtitleFormat newFormat)
         {
+            if (newFormat is WebVTT || newFormat is WebVTTFileWithLineNumber)
+            {
+                return;
+            }
 
             var cueStyles = GetCueStyles(subtitle.Header);
             var italicStyles = GetStylesWith(cueStyles, "font-style:italic;");
@@ -852,6 +856,8 @@ namespace Nikse.SubtitleEdit.Core.SubtitleFormats
                 if (p.Text.Contains('<') || p.Text.Contains('&'))
                 {
                     var text = p.Text.Replace("&rlm;", string.Empty).Replace("&lrm;", string.Empty); // or use rlm=\u202B, lrm=\u202A ?
+                    // Strip timestamps before decoding literal text like &lt;00:02.000&gt;.
+                    text = RegexInlineTimestamp.Replace(text, string.Empty);
                     text = System.Net.WebUtility.HtmlDecode(text);
                     var match = RegexRemoveCTags.Match(text);
                     while (match.Success)
@@ -896,7 +902,6 @@ namespace Nikse.SubtitleEdit.Core.SubtitleFormats
                     text = RemoveTag("ruby", text);
                     text = RemoveTag("span", text);
                     text = RegexRemoveCTags.Replace(text, string.Empty).Trim();
-                    text = RegexRemoveTimeCodes.Replace(text, string.Empty).Trim();
                     text = RegexTagsPlusWhiteSpace.Replace(text, "$1");
                     p.Text = text;
                 }
@@ -1415,7 +1420,7 @@ namespace Nikse.SubtitleEdit.Core.SubtitleFormats
             return res;
         }
 
-        internal static string EscapeEncodeText(string input)
+        private static string EscapeEncodeText(string input, bool allowTimestamps)
         {
             if (!input.Contains('<') && !input.Contains('>') && !input.Contains('&'))
             {
@@ -1439,6 +1444,11 @@ namespace Nikse.SubtitleEdit.Core.SubtitleFormats
                     {
                         sb.Append(s.Substring(0, 3));
                         i += 3;
+                    }
+                    else if (allowTimestamps && s.Length > 1 && char.IsDigit(s[1]) && RegexInlineTimestamp.Match(s) is { Success: true, Index: 0 } timestamp)
+                    {
+                        sb.Append(timestamp.Value);
+                        i += timestamp.Length;
                     }
                     else if (s.StartsWith("</", StringComparison.OrdinalIgnoreCase))
                     {
@@ -1508,12 +1518,23 @@ namespace Nikse.SubtitleEdit.Core.SubtitleFormats
             return sb.ToString();
         }
 
-        internal static string EscapeDecodeText(string input)
+        internal static string EscapeLiteralTimestamps(string text)
         {
-            return input
-                .Replace("&gt;", ">")
-                .Replace("&lt;", "<")
-                .Replace("&amp;", "&");
+            return RegexInlineTimestamp.Replace(text, match => "&lt;" + match.Value.Substring(1, match.Length - 2) + "&gt;");
+        }
+
+        internal static string EscapeDecodeText(string input, bool decodeHtml = false)
+        {
+            if (!input.Contains('&'))
+            {
+                return input;
+            }
+
+            // Keep escaped timestamps distinct from real word timings until save or conversion.
+            input = RegexEscapedTimestamp.Replace(input, "&amp;lt;$1&amp;gt;");
+            return decodeHtml
+                ? System.Net.WebUtility.HtmlDecode(input)
+                : input.Replace("&gt;", ">").Replace("&lt;", "<").Replace("&amp;", "&");
         }
 
         internal static TimeCode GetTimeCodeFromString(string time)

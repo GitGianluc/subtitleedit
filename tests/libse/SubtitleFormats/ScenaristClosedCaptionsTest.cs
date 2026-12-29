@@ -1,3 +1,6 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using Nikse.SubtitleEdit.Core.Cea608;
 using Nikse.SubtitleEdit.Core.Common;
 using Nikse.SubtitleEdit.Core.SubtitleFormats;
 
@@ -5,6 +8,67 @@ namespace LibSETests.SubtitleFormats;
 
 public class ScenaristClosedCaptionsTest
 {
+    [Fact]
+    public async Task WideCueWithoutNativeSkiaSurvivesFinalization()
+    {
+        // #18139: the failure occurs on the finalizer thread. Run just this test in a
+        // fresh process so Skia is uninitialized and a crash cannot kill the test host.
+        const string child = "LIBSE_TEST_MISSING_SKIA";
+        const string completed = "SCC finalization check passed";
+        if (Environment.GetEnvironmentVariable(child) != "1")
+        {
+            var type = typeof(ScenaristClosedCaptionsTest);
+            var start = new ProcessStartInfo("dotnet")
+            {
+                ArgumentList = { type.Assembly.Location, "-method", $"{type.FullName}.{nameof(WideCueWithoutNativeSkiaSurvivesFinalization)}" },
+                Environment = { [child] = "1" },
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            };
+            using var process = Process.Start(start)!;
+            var token = TestContext.Current.CancellationToken;
+            var output = process.StandardOutput.ReadToEndAsync(token);
+            var error = process.StandardError.ReadToEndAsync(token);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+            timeout.CancelAfter(TimeSpan.FromSeconds(30));
+            try
+            {
+                await process.WaitForExitAsync(timeout.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                process.Kill(entireProcessTree: true);
+                token.ThrowIfCancellationRequested();
+                Assert.Fail($"Child test timed out. {await output}{await error}");
+            }
+
+            // The xUnit runner also returns zero when its filter matches no tests.
+            var stdout = await output;
+            Assert.True(process.ExitCode == 0, stdout + await error);
+            Assert.Contains(completed, stdout);
+            return;
+        }
+
+        var attemptedLoad = false;
+        NativeLibrary.SetDllImportResolver(typeof(SkiaSharp.SKFont).Assembly, (name, _, _) =>
+        {
+            attemptedLoad = true;
+            throw new DllNotFoundException(name);
+        });
+        Configuration.Settings.General.CurrentFrameRate = 29.97;
+        var subtitle = new Subtitle();
+        subtitle.Paragraphs.Add(new Paragraph("THIS ROW HAS FORTY COLUMNS, 8 TOO MANY..", 3000, 5000));
+        var scc = subtitle.ToText(new ScenaristClosedCaptionsDropFrame());
+
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+
+        Assert.True(attemptedLoad);
+        Assert.Contains("00:00:03;00", scc);
+        Assert.Equal(15f, TextSplitResult.GetWidth("WWW".AsMemory()));
+        Console.WriteLine(completed);
+    }
+
     private static Subtitle LoadScc(params string[] timedRows)
     {
         var lines = new List<string> { "Scenarist_SCC V1.0", "" };
@@ -133,7 +197,90 @@ public class ScenaristClosedCaptionsTest
         {
             var subtitle = LoadSccDropFrame("00:00:59;27\t9420 9420 9470 9470 4fcb 942f 942f", "00:01:05;00\t942c 942c");
 
-            Assert.Equal("00:01:00:04", subtitle.Paragraphs[0].StartTime.ToHHMMSSFF());
+            // Five pairs after frame 1797 is frame 1802 (00:01:00;04).
+            Assert.Equal(60127, subtitle.Paragraphs[0].StartTime.TotalMilliseconds);
+            Assert.Equal(64998, subtitle.Paragraphs[0].EndTime.TotalMilliseconds);
+        });
+    }
+
+    [Theory]
+    [InlineData(3500, "00:00:03;15", 3504)]
+    [InlineData(59000, "00:00:58;28", 58992)]
+    [InlineData(60000, "00:00:59;28", 59993)]
+    [InlineData(60027, "00:00:59;29", 60027)]
+    [InlineData(60060, "00:01:00;02", 60060)]
+    [InlineData(301000, "00:05:01;01", 301001)]
+    [InlineData(600000, "00:10:00;00", 599999)]
+    [InlineData(3600000, "01:00:00;00", 3599996)]
+    [InlineData(360000000, "100:00:00;11", 360000007)]
+    [InlineData(35996400000L, "9999:00:35;29", 35996400006L)]
+    public void DropFrameUsesNearestNtscFrameRegardlessOfProjectRate(long start, string label, long expected)
+    {
+        foreach (var rate in new[] { 23.976, 25, 29.97, 59.94 })
+        {
+            WithFrameRate(rate, () =>
+            {
+                var format = new ScenaristClosedCaptionsDropFrame();
+                var subtitle = new Subtitle();
+                subtitle.Paragraphs.Add(new Paragraph("AB", start, start + 2000));
+                var scc = format.ToText(subtitle, "test");
+                Assert.Contains(label + "\t942f 942f", scc);
+                var loaded = new Subtitle();
+                format.LoadSubtitle(loaded, scc.SplitToLines(), "test.scc");
+                Assert.Equal(expected, Assert.Single(loaded.Paragraphs).StartTime.TotalMilliseconds);
+                Assert.Equal(scc, format.ToText(loaded, "test"));
+            });
+        }
+    }
+
+    [Theory]
+    [InlineData(60060, "00:00:59;19", "00:01:00;02", "00:01:00;04")]
+    [InlineData(599999, "00:09:59;19", "00:10:00;00", "00:10:00;02")]
+    public void DropFrameSchedulesLoadAndClearAcrossMinutes(int start, string load, string display, string clear)
+    {
+        // Nine load pairs and two spare frames precede the flip. Both copies of
+        // the flip must fit before the clear, even for a one-millisecond cue.
+        var subtitle = new Subtitle();
+        subtitle.Paragraphs.Add(new Paragraph("AB", start, start + 1));
+        var scc = subtitle.ToText(new ScenaristClosedCaptionsDropFrame());
+        Assert.Contains(load + "\t94ae 94ae", scc);
+        Assert.Contains(display + "\t942f 942f", scc);
+        Assert.Contains(clear + "\t942c 942c", scc);
+    }
+
+    [Theory]
+    [InlineData("00:01:00;00")]
+    [InlineData("00:01:00;01")]
+    [InlineData("00:01:00;02")]
+    public void DropFrameNormalizesSkippedLabelsBeforeCountingPairs(string label)
+    {
+        var subtitle = LoadSccDropFrame("00:00:59;00\t9420 9420 9470 9470 4fcb",
+            label + "\t8080 942f 942f", "00:01:05;00\t942c 942c");
+        Assert.Equal(60093, Assert.Single(subtitle.Paragraphs).StartTime.TotalMilliseconds);
+    }
+
+    [Fact]
+    public void DropFramePreservesFrameIdentityOnSmpteClock()
+    {
+        WithFrameRate(29.97, () =>
+        {
+            var saved = Configuration.Settings.General.CurrentVideoIsSmpte;
+            try
+            {
+                Configuration.Settings.General.CurrentVideoIsSmpte = true;
+                var format = new ScenaristClosedCaptionsDropFrame();
+                var subtitle = new Subtitle();
+                subtitle.Paragraphs.Add(new Paragraph("AB", 3600000, 3602000));
+                var scc = format.ToText(subtitle, "test");
+                Assert.Contains("01:00:03;18\t942f 942f", scc);
+                var loaded = new Subtitle();
+                format.LoadSubtitle(loaded, scc.SplitToLines(), "test.scc");
+                Assert.Equal(3600000, Assert.Single(loaded.Paragraphs).StartTime.TotalMilliseconds);
+            }
+            finally
+            {
+                Configuration.Settings.General.CurrentVideoIsSmpte = saved;
+            }
         });
     }
 
@@ -282,6 +429,67 @@ public class ScenaristClosedCaptionsTest
         var reloaded = new Subtitle();
         format.LoadSubtitle(reloaded, format.ToText(subtitle, "test").SplitToLines(), "test.scc");
         return reloaded.Paragraphs.Count == 0 ? string.Empty : reloaded.Paragraphs[0].Text;
+    }
+
+    [Theory]
+    [InlineData("A")]
+    [InlineData("AB")]
+    public void WritesCea608CharactersInEitherBytePosition(string prefix)
+    {
+        // The decoder masks parity and accepts a missing repeat, so check the wire bytes too.
+        for (var index = 0x20; index <= 0xcf; index++)
+        {
+            var text = prefix + CcRow.GetCharForByte(index) + "D";
+            var words = SaveScc(text).Split('\t')[1].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            var bytes = Convert.FromHexString(string.Concat(words));
+            foreach (var b in bytes)
+            {
+                Assert.True(System.Numerics.BitOperations.PopCount(b) % 2 == 1, $"Even parity in {text}: {b:x2}");
+            }
+
+            for (var i = 0; i < words.Length; i++)
+            {
+                if ((bytes[i * 2] & 0x70) == 0x10)
+                {
+                    Assert.True(i + 1 < words.Length && words[i] == words[i + 1], $"Missing repeat in {text}: {words[i]}");
+                    i++;
+                }
+            }
+
+            var parser = new CcDataC608Parser();
+            var decoded = string.Empty;
+            parser.DisplayScreen = data => decoded = SerializedScreenText.GetText(data.Screen).Trim();
+            parser.AddData(1000, Array.ConvertAll(bytes, b => (int)b));
+            parser.AddData(2000, new[] { 0x94, 0x2f, 0x94, 0x2f });
+            parser.AddData(3000, new[] { 0x94, 0x2c, 0x94, 0x2c });
+            Assert.Equal(text, decoded);
+            Assert.Equal(text, SaveAndReloadScc(text));
+        }
+    }
+
+    [Theory]
+    [InlineData("AB’D", "c1c2 a780 9229 9229 c480")]
+    [InlineData("A’D", "c1a7 9229 9229 c480")]
+    [InlineData("AB*D", "c1c2 2080 92a8 92a8 c480")]
+    [InlineData("®°½¿¢", "91b0 91b0 9131 9131 9132 9132 91b3 91b3 91b5 91b5")]
+    public void WritesPaddedFallbacksAndRepeatedSpecialCharacters(string text, string expected)
+    {
+        Assert.Contains(expected, SaveScc(text));
+    }
+
+    [Theory]
+    [InlineData("aàaâeèeêiîoôuû")]
+    [InlineData("Aàaèaê")]
+    [InlineData("®®©©**’‘¥ø")]
+    public void PreservesAdjacentSpecialAndExtendedCharacters(string text)
+    {
+        Assert.Equal(text, SaveAndReloadScc(text));
+    }
+
+    [Fact]
+    public void WritesAliasesUsingCea608Glyphs()
+    {
+        Assert.Equal("A∼━█D", SaveAndReloadScc("A~—■D"));
     }
 
     [Fact]
@@ -487,7 +695,9 @@ public class ScenaristClosedCaptionsTest
     private static int LabelToFrame(string timeCode)
     {
         var arr = timeCode.Split(':', ';');
-        return ((int.Parse(arr[0]) * 60 + int.Parse(arr[1])) * 60 + int.Parse(arr[2])) * 30 + int.Parse(arr[3]);
+        var minutes = int.Parse(arr[0]) * 60 + int.Parse(arr[1]);
+        var skipped = 2 * (minutes - minutes / 10);
+        return (minutes * 60 + int.Parse(arr[2])) * 30 + int.Parse(arr[3]) - skipped;
     }
 }
 

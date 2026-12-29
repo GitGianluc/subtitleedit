@@ -7,6 +7,7 @@ using Nikse.SubtitleEdit;
 using Nikse.SubtitleEdit.Core.Common;
 using Nikse.SubtitleEdit.Core.SubtitleFormats;
 using Nikse.SubtitleEdit.Features.Main;
+using Nikse.SubtitleEdit.Logic.Config;
 
 namespace UITests.Features.Main;
 
@@ -18,6 +19,69 @@ namespace UITests.Features.Main;
 /// </summary>
 public class AssaStylesApplyRowMappingTests
 {
+    [AvaloniaFact]
+    public void ResolutionChange_RefreshesWidthWarningsOnExistingRows()
+    {
+        using var settings = new SettingsScope("General.ColorTextTooWide", "General.ColorTextTooWidePixels");
+        var (window, vm) = CreateMainViewModel();
+        try
+        {
+            Se.Settings.General.ColorTextTooWide = true;
+            Se.Settings.General.ColorTextTooWidePixels = 1200;
+            vm.SelectedSubtitleFormat = vm.SubtitleFormats.First(f => f is AdvancedSubStationAlpha);
+            var header = MakeHeader(("Default", 60));
+            vm.ApplyAssaHeader(AdvancedSubStationAlpha.SetResolution(header, 1920, 1080));
+            AddLine(vm, "WWWWWWWWWWWW", "Default", 0, 5000);
+            var line = vm.Subtitles.Single();
+            Assert.Empty(line.GetErrors(null, null));
+
+            var changes = new List<string?>();
+            line.PropertyChanged += (_, e) => changes.Add(e.PropertyName);
+            vm.ApplyAssaHeader(AdvancedSubStationAlpha.SetResolution(header, 384, 288));
+
+            Assert.Contains(nameof(line.PixelWidthBackgroundBrush), changes);
+            Assert.Contains("384", line.GetCellErrorDetails(SubtitleGridErrorCell.PixelWidth));
+            Assert.Contains(nameof(line.TextBackgroundBrush), changes);
+            Assert.Contains(nameof(line.AccessibleErrorText), changes);
+            Assert.Contains("384", line.GetErrors(null, null));
+        }
+        finally
+        {
+            CloseWindow(window, vm);
+        }
+    }
+
+    [AvaloniaFact]
+    public void FontSizeChange_RefreshesPixelWidthWithoutRenamingTheStyle()
+    {
+        var (window, vm) = CreateMainViewModel();
+        var general = Se.Settings.General;
+        var showWidth = general.ShowColumnPixelWidth;
+        try
+        {
+            general.ShowColumnPixelWidth = true;
+            vm.SelectedSubtitleFormat = vm.SubtitleFormats.First(f => f.Name == "Advanced Sub Station Alpha");
+            AddLine(vm, "Same text", "Default", 0, 1000);
+            var subtitle = OpenDialogWith(vm, out var rowMap);
+            ApplyStylesFromDialog(vm, MakeHeader(("Default", 40)), subtitle, rowMap);
+            var line = vm.Subtitles.Single();
+            var width = line.PixelWidth;
+            Assert.True(width > 0);
+
+            var changes = new List<string?>();
+            line.PropertyChanged += (_, e) => changes.Add(e.PropertyName);
+            ApplyStylesFromDialog(vm, MakeHeader(("Default", 20)), subtitle, rowMap);
+
+            Assert.Contains(nameof(line.PixelWidth), changes);
+            Assert.InRange(line.PixelWidth * 2, width, width + 1);
+        }
+        finally
+        {
+            general.ShowColumnPixelWidth = showWidth;
+            CloseWindow(window, vm);
+        }
+    }
+
     [AvaloniaFact]
     public void FontSizeChange_WithDisplayOnlyOriginalRowInTheGrid_KeepsEveryLineStyle()
     {

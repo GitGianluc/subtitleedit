@@ -1254,8 +1254,8 @@ namespace Nikse.SubtitleEdit.Core.Forms
                 ? string.Join(Environment.NewLine, text.SplitToLines().Select(RemoveHearingImpairedTagsInsideLine))
                 : RemoveHearingImpairedTagsInsideLine(text);
             // Interjection removal needs a list; the caller supplies one via ReloadInterjection.
-            // Without this guard a caller that enables the setting but never loads a list (the
-            // seconv "removetextforhi" path) dereferenced null inside RemoveInterjection.
+            // Without this guard a caller that enables the setting but never loads a list
+            // dereferenced null inside RemoveInterjection.
             if (Settings.RemoveInterjections && _interjections != null)
             {
                 text = RemoveInterjections(text, originalAfterU2010Replace);
@@ -2407,6 +2407,11 @@ namespace Nikse.SubtitleEdit.Core.Forms
             if (text.Length > 1 && text.StartsWith(startTag) && (text.EndsWith(endTag) || text.EndsWith(endTag + ":")))
             {
                 var lastIndex = text.LastIndexOf(endTag);
+                if (lastIndex <= 0) // A lone '?' in "?:" cannot also close the cue.
+                {
+                    return false;
+                }
+
                 var s = text.Substring(1, lastIndex - 1);
                 var restNumberOfStartTags = Utilities.CountTagInText(s, startTag);
                 var restNumberOfEndTags = Utilities.CountTagInText(s, endTag);
