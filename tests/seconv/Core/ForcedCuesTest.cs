@@ -1,3 +1,4 @@
+using System.Text;
 using Nikse.SubtitleEdit.Core.BluRaySup;
 using SeConv.Commands;
 using SeConv.Core;
@@ -60,16 +61,18 @@ public class ForcedCuesTest : IDisposable
         return path;
     }
 
-    private async Task<(ConversionResult Result, string OutputFolder)> ConvertAsync(string input, ForcedCuesMode mode)
+    private async Task<(ConversionResult Result, string OutputFolder)> ConvertAsync(
+        string input, ForcedCuesMode mode, string format = "SubRip", string? outputFilename = null)
     {
         var outputFolder = Path.Combine(_tempRoot, "out_" + mode);
         Directory.CreateDirectory(outputFolder);
         var result = await new SubtitleConverter().ConvertAsync(new ConversionOptions
         {
             Patterns = [input],
-            Format = "SubRip",
+            Format = format,
+            OutputFilename = outputFilename,
             OutputFolder = outputFolder,
-            TimeCodesOnly = true,
+            TimeCodesOnly = format == "SubRip",
             ForcedCues = mode,
             Quiet = true,
         });
@@ -167,6 +170,154 @@ public class ForcedCuesTest : IDisposable
         Assert.Empty(Directory.GetFiles(folder));
         Assert.Empty(result.Errors);
         Assert.Contains(result.Warnings, w => w.Contains("no embedded forced cues detected"));
+    }
+
+    [Fact]
+    public async Task Both_ExplicitVobSubNameProtectsExistingForcedIndex()
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(_tempRoot, "out_Both"));
+        var index = Path.Combine(folder.FullName, "out.forced.idx");
+        File.WriteAllText(index, "original");
+
+        var (result, output) = await ConvertAsync(WriteSup(false, true), ForcedCuesMode.Both, "vobsub", "out.sub");
+
+        Assert.True(result.Success, string.Join("; ", result.Errors));
+        Assert.Equal("original", File.ReadAllText(index));
+        Assert.True(File.Exists(Path.Combine(output, "out.forced_2.sub")));
+        Assert.True(File.Exists(Path.Combine(output, "out.forced_2.idx")));
+    }
+
+    // VobSub .sub files contain DVD subpicture packets. Use them as a tiny video-free VOB.
+    private async Task<string> WriteVob(params bool[] flags)
+    {
+        var (dvd, folder) = await ConvertAsync(WriteSup(flags), ForcedCuesMode.All, "vobsub");
+        Assert.True(dvd.Success, string.Join("; ", dvd.Errors));
+        var input = Path.Combine(_tempRoot, "VTS_01_1.VOB");
+        File.Copy(Path.Combine(folder, "Movie.sub"), input);
+        return input;
+    }
+
+    [Theory]
+    [InlineData("only", null, "VTS_01.forced")]
+    [InlineData("only", "custom.sub", "custom")]
+    [InlineData("both", "custom.sub", "custom.forced")]
+    public async Task Vob_FiltersAndPreservesForcedCommands(string value, string? name, string stem)
+    {
+        var input = await WriteVob(false, true, false);
+        var mode = ConvertCommand.ParseForcedCues(value)!.Value;
+        var (result, folder) = await ConvertAsync(input, mode, "vobsub", name);
+
+        Assert.True(result.Success, string.Join("; ", result.Errors));
+        Assert.Empty(result.Warnings);
+        Assert.Equal(mode == ForcedCuesMode.Both ? 4 : 2, Directory.GetFiles(folder).Length);
+        if (mode == ForcedCuesMode.Both)
+        {
+            Assert.Equal(3, File.ReadLines(Path.Combine(folder, "custom.idx")).Count(l => l.StartsWith("timestamp:")));
+        }
+
+        var cues = BitmapSubtitleLoader.LoadVobSub(Path.Combine(folder, stem + ".sub"), Path.Combine(folder, stem + ".idx"), true);
+        try
+        {
+            var cue = Assert.Single(cues);
+            Assert.True(cue.IsForced);
+            Assert.Equal(5000, cue.StartTime.TotalMilliseconds);
+        }
+        finally
+        {
+            foreach (var cue in cues)
+            {
+                cue.Dispose();
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Vob_BothChecksForcedIndexBeforeWritingFullStream()
+    {
+        var input = await WriteVob(false, true);
+        var folder = Directory.CreateDirectory(Path.Combine(_tempRoot, "out_Both"));
+        var index = Path.Combine(folder.FullName, "custom.forced.idx");
+        File.WriteAllText(index, "original");
+
+        var (result, output) = await ConvertAsync(input, ForcedCuesMode.Both, "vobsub", "custom.sub");
+
+        Assert.Contains("already exists", Assert.Single(result.Errors));
+        Assert.Equal(index, Assert.Single(Directory.GetFiles(output)));
+        Assert.Equal("original", File.ReadAllText(index));
+    }
+
+    [Fact]
+    public async Task Vob_OnlyWithoutForcedCuesWarnsAndSkipsOutput()
+    {
+        var (result, folder) = await ConvertAsync(await WriteVob(false), ForcedCuesMode.Only, "vobsub");
+        Assert.Empty(result.Errors);
+        Assert.Contains("no embedded forced cues detected", Assert.Single(result.Warnings));
+        Assert.Empty(Directory.GetFiles(folder));
+    }
+
+    // #18166: parse the written PGS data to check flags as well as which cues survived.
+    [Theory]
+    [InlineData("all", null)]
+    [InlineData("only", null)]
+    [InlineData("both", null)]
+    [InlineData("both", "Feature.en.sup")]
+    public async Task BitmapOutput_PreservesFlagsAndFiltersWithoutOcr(string value, string? outputFilename)
+    {
+        var input = WriteSup(false, true, false);
+        var mode = ConvertCommand.ParseForcedCues(value)!.Value;
+        var (result, folder) = await ConvertAsync(input, mode, "bluraysup", outputFilename);
+
+        Assert.True(result.Success, string.Join("; ", result.Errors));
+        Assert.Empty(result.Warnings);
+        var count = mode == ForcedCuesMode.Both ? 2 : 1;
+        Assert.Equal(count, result.SuccessfulFiles);
+        Assert.Equal(count, Directory.GetFiles(folder).Length);
+        var stem = outputFilename == null ? "Movie" : "Feature.en";
+        if (mode != ForcedCuesMode.Only)
+        {
+            var full = BluRaySupParser.ParseBluRaySup(Path.Combine(folder, stem + ".sup"), new StringBuilder());
+            Assert.Equal(new[] { false, true, false }, full.Select(c => c.IsForced));
+        }
+
+        if (mode != ForcedCuesMode.All)
+        {
+            var forced = BluRaySupParser.ParseBluRaySup(Path.Combine(folder, stem + ".forced.sup"), new StringBuilder());
+            var cue = Assert.Single(forced);
+            Assert.True(cue.IsForced);
+            Assert.Equal(5000, cue.StartTimeCode.TotalMilliseconds);
+            Assert.Equal(7000, cue.EndTimeCode.TotalMilliseconds);
+        }
+    }
+
+    [Theory]
+    [InlineData("dvdsup", "Movie.sup")]
+    [InlineData("vobsub", "Movie.sub")]
+    public async Task BitmapOutput_DvdFormats_RetainForcedDisplayCommand(string format, string file)
+    {
+        var input = WriteSup(false, true, false);
+        var (dvd, folder) = await ConvertAsync(input, ForcedCuesMode.All, format);
+        Assert.True(dvd.Success, string.Join("; ", dvd.Errors));
+
+        var (result, output) = await ConvertAsync(Path.Combine(folder, file), ForcedCuesMode.Only, "bluraysup");
+        Assert.True(result.Success, string.Join("; ", result.Errors));
+        Assert.Empty(result.Warnings);
+        var cue = Assert.Single(BluRaySupParser.ParseBluRaySup(Path.Combine(output, "Movie.forced.sup"), new StringBuilder()));
+        Assert.True(cue.IsForced);
+        Assert.Equal(5000, cue.StartTimeCode.TotalMilliseconds);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task BitmapOutput_NoForcedCues_SkipsForcedFileAndWarns(bool both)
+    {
+        var input = WriteSup(false, false);
+        var (result, folder) = await ConvertAsync(input, both ? ForcedCuesMode.Both : ForcedCuesMode.Only, "bluraysup");
+
+        Assert.Empty(result.Errors);
+        Assert.Contains("no embedded forced cues detected", Assert.Single(result.Warnings));
+        Assert.Equal(both ? 1 : 0, Directory.GetFiles(folder).Length);
+        Assert.Equal(both, File.Exists(Path.Combine(folder, "Movie.sup")));
     }
 
     [Theory]

@@ -356,6 +356,8 @@ public partial class SettingsViewModel : ObservableObject
 
     [ObservableProperty] private ObservableCollection<VideoPlayerItem> _videoPlayers;
     [ObservableProperty] private VideoPlayerItem _selectedVideoPlayer;
+    [ObservableProperty] private bool _showFrameRateAfterVideoFileName;
+    [ObservableProperty] private bool _showResolutionAfterVideoFileName;
     [ObservableProperty] private bool _fullscreenHideControls;
     [ObservableProperty] private bool _autoOpenVideoFile;
     [ObservableProperty] private bool _autoDetectSmpteTiming;
@@ -500,6 +502,8 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private string _selectedIconTheme;
     [ObservableProperty] private bool _matchIconColorToTheme;
     [ObservableProperty] private bool _animateEmptyVideoBackdrop;
+    [ObservableProperty] private bool _highlightFrequentMenuCommands;
+    private bool _clearMenuHistoryOnSave;
     [ObservableProperty] private int _layoutScale;
     [ObservableProperty] private int _uiFontSize;
     [ObservableProperty] private int _textSelectionOpacity;
@@ -584,6 +588,7 @@ public partial class SettingsViewModel : ObservableObject
     /// not apply - and rebuild - everything twice (issue #14218).
     /// </summary>
     public string? AppliedSettingsSnapshot { get; private set; }
+    private string? _initialSettingsSnapshot;
 
     /// <summary>
     /// True once an import has replaced (and saved) the settings. They are live from then on even
@@ -1116,6 +1121,9 @@ public partial class SettingsViewModel : ObservableObject
         SelectedIconTheme = IconThemes.FirstOrDefault(p => p == appearance.IconTheme) ?? IconThemes.First();
         MatchIconColorToTheme = appearance.MatchIconColorToTheme;
         AnimateEmptyVideoBackdrop = appearance.AnimateEmptyVideoBackdrop;
+        HighlightFrequentMenuCommands = appearance.HighlightFrequentMenuCommands;
+        _clearMenuHistoryOnSave = false;
+        ClearMenuHistoryCommand.NotifyCanExecuteChanged();
         LayoutScale = (int)Math.Round(appearance.LayoutScale * 100.0, MidpointRounding.AwayFromZero);
         UiFontSize = UiTheme.FontSizeFromScale(appearance.FontScale);
         TextSelectionOpacity = appearance.TextSelectionOpacity;
@@ -1308,13 +1316,16 @@ public partial class SettingsViewModel : ObservableObject
         _editCustomContinuationStyle = new CustomContinuationStyle(general.CustomContinuationStyle);
 
         var video = Se.Settings.Video;
-        var videoPlayer = VideoPlayers.FirstOrDefault(p => p.Code.Equals(video.VideoPlayer, StringComparison.OrdinalIgnoreCase));
+        var playerName = InitVideoPlayer.ResolvePlayerName(video.VideoPlayer, Program.IsWayland);
+        var videoPlayer = VideoPlayers.FirstOrDefault(p => p.Code.Equals(playerName, StringComparison.OrdinalIgnoreCase));
         if (videoPlayer != null)
         {
             SelectedVideoPlayer = videoPlayer;
         }
 
         _videoControlsItems = SeVideoControlsItem.Normalize(video.ControlsItems);
+        ShowFrameRateAfterVideoFileName = video.ShowFrameRateAfterVideoFileName;
+        ShowResolutionAfterVideoFileName = video.ShowResolutionAfterVideoFileName;
         FullscreenHideControls = video.FullscreenHideControls;
         AutoOpenVideoFile = video.AutoOpen;
         AutoDetectSmpteTiming = video.AutoDetectSmpteTiming;
@@ -1920,6 +1931,17 @@ public partial class SettingsViewModel : ObservableObject
             : SubtitleDoubleClickActionType.GoToSubtitleAndPause.ToString();
     }
 
+    private bool CanClearMenuHistory() =>
+        !_clearMenuHistoryOnSave && Se.Settings.General.MenuCommandHistory?.Count > 0;
+
+    [RelayCommand(CanExecute = nameof(CanClearMenuHistory))]
+    private void ClearMenuHistory()
+    {
+        // Stage this alongside the switch so Cancel leaves the history untouched.
+        _clearMenuHistoryOnSave = true;
+        ClearMenuHistoryCommand.NotifyCanExecuteChanged();
+    }
+
     private void SaveSettings()
     {
         // The profiles below are rebuilt from _profilesForEdit, so make sure the selected
@@ -2059,6 +2081,13 @@ public partial class SettingsViewModel : ObservableObject
         appearance.IconTheme = SelectedIconTheme;
         appearance.MatchIconColorToTheme = MatchIconColorToTheme;
         appearance.AnimateEmptyVideoBackdrop = AnimateEmptyVideoBackdrop;
+        appearance.HighlightFrequentMenuCommands = HighlightFrequentMenuCommands;
+        if (_clearMenuHistoryOnSave)
+        {
+            Se.Settings.General.MenuCommandHistory?.Clear();
+            _clearMenuHistoryOnSave = false;
+        }
+
         appearance.LayoutScale = LayoutScale / 100.0;
         appearance.FontScale = UiTheme.FontScaleFromSize(UiFontSize, appearance.FontScale);
         appearance.TextSelectionOpacity = Math.Clamp(TextSelectionOpacity, UiTheme.MinTextSelectionOpacity, 100);
@@ -2253,8 +2282,15 @@ public partial class SettingsViewModel : ObservableObject
 
         general.CustomContinuationStyle = new CustomContinuationStyle(_editCustomContinuationStyle);
 
-        video.VideoPlayer = SelectedVideoPlayer.Code;
+        // Applying unrelated settings should preserve the X11 player choice across sessions.
+        if (!Program.IsWayland || SelectedVideoPlayer.Code != InitVideoPlayer.ResolvePlayerName(video.VideoPlayer, true))
+        {
+            video.VideoPlayer = SelectedVideoPlayer.Code;
+        }
+
         video.ControlsItems = _videoControlsItems.Select(p => new SeVideoControlsItem(p)).ToList();
+        video.ShowFrameRateAfterVideoFileName = ShowFrameRateAfterVideoFileName;
+        video.ShowResolutionAfterVideoFileName = ShowResolutionAfterVideoFileName;
         video.FullscreenHideControls = FullscreenHideControls;
         video.AutoOpen = AutoOpenVideoFile;
         video.AutoDetectSmpteTiming = AutoDetectSmpteTiming;
@@ -3427,7 +3463,13 @@ public partial class SettingsViewModel : ObservableObject
         }
 
         await FileTypeAssociationsManager.SaveFileTypeAssociationsAsync(FileTypeAssociations, Window);
-        _mainViewModel?.ApplySettings(SettingsReplaced);
+        var baseline = AppliedSettingsSnapshot ?? _initialSettingsSnapshot;
+        if (_mainViewModel != null && (SettingsReplaced || baseline == null ||
+            !_mainViewModel.TryApplyVideoDisplaySettings(baseline, SettingsChangeSnapshot.Take())))
+        {
+            _mainViewModel.ApplySettings(SettingsReplaced);
+        }
+
         SettingsReplaced = false;
 
         // ApplySettings looks for a system FFmpeg when none is configured (an imported or reset
@@ -3669,8 +3711,9 @@ public partial class SettingsViewModel : ObservableObject
         ? _mainViewModel?.LastSettingsSectionId
         : null;
 
-    internal void Initialize(MainViewModel mainViewModel)
+    internal void Initialize(MainViewModel mainViewModel, string? initialSettingsSnapshot = null)
     {
+        _initialSettingsSnapshot = initialSettingsSnapshot;
         _mainViewModel = mainViewModel;
     }
 

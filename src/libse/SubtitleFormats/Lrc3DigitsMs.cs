@@ -40,7 +40,7 @@ namespace Nikse.SubtitleEdit.Core.SubtitleFormats
                 var allStartWithNumber = true;
                 foreach (var p in subtitle.Paragraphs)
                 {
-                    if (p.Text.Length > 1 && !Utilities.IsInteger(p.Text.Substring(0, 2)))
+                    if (p.Text.Length < 2 || !Utilities.IsInteger(p.Text.Substring(0, 2)))
                     {
                         allStartWithNumber = false;
                         break;
@@ -110,7 +110,7 @@ namespace Nikse.SubtitleEdit.Core.SubtitleFormats
                             var minutes = int.Parse(parts[0]);
                             var seconds = int.Parse(parts[1]);
                             var milliseconds = int.Parse(parts[2]);
-                            var text = line.Remove(0, endBracket).Trim().TrimStart(']').Trim();
+                            var text = line.Remove(0, endBracket + 1).Trim();
                             var start = new TimeCode(0, minutes, seconds, milliseconds);
                             var p = new Paragraph(start, new TimeCode(), text);
                             subtitle.Paragraphs.Add(p);
@@ -219,8 +219,9 @@ namespace Nikse.SubtitleEdit.Core.SubtitleFormats
                 var p = subtitle.Paragraphs[i];
                 while (RegexTimeCodes.IsMatch(p.Text))
                 {
-                    var s = p.Text.Substring(1, 9);
-                    p.Text = p.Text.Remove(0, 11).Trim();
+                    var endBracket = p.Text.IndexOf(']');
+                    var s = p.Text.Substring(1, endBracket - 1);
+                    p.Text = p.Text.Remove(0, endBracket + 1).Trim();
                     var parts = s.Split(splitChars, StringSplitOptions.RemoveEmptyEntries);
                     try
                     {
@@ -286,7 +287,7 @@ namespace Nikse.SubtitleEdit.Core.SubtitleFormats
         {
             while (RegexTimeCodes.IsMatch(s))
             {
-                s = s.Remove(0, 11).Trim();
+                s = s.Remove(0, s.IndexOf(']') + 1).Trim();
             }
 
             return s;

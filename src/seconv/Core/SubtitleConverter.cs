@@ -215,10 +215,6 @@ internal class SubtitleConverter
             // to text and re-rasterising at the CLI's default font. Detect once up front so
             // the per-file loop below sees only text-eligible inputs.
             var imageTargetHandler = ImageOutputWriter.TryCreateHandler(LibSEIntegration.NormalizeFormatName(options.Format));
-            if (imageTargetHandler is not null && options.ForcedCues != ForcedCuesMode.All)
-            {
-                result.Warnings.Add($"--forced-cues applies to text output only and was ignored for '{options.Format}'.");
-            }
 
             var fileIndex = 1;
             foreach (var inputFile in inputFiles)
@@ -244,6 +240,11 @@ internal class SubtitleConverter
                     var tracks = ContainerSubtitleLoader.TryLoadTracks(inputFile, options);
                     if (tracks is null)
                     {
+                        if (imageTargetHandler is not null && options.ForcedCues != ForcedCuesMode.All)
+                        {
+                            result.Warnings.Add($"{Path.GetFileName(inputFile)}: --forced-cues requires an image source and was ignored.");
+                        }
+
                         // Regular single-file path (text or binary subtitle file)
                         var outputFile = ResolveOutputFileName(inputFile, options, translateToSuffix, null, _usedOutputFileNames);
                         EnsureBurnInWritable(outputFile, options);
@@ -286,7 +287,7 @@ internal class SubtitleConverter
                         foreach (var track in ExpandForcedCues(tracks, options, inputFile, result))
                         {
                             CliCancellation.ThrowIfCancellationRequested();
-                            var outputFile = ResolveOutputFileName(inputFile, ForcedCuesCopyOptions(options, track), AppendForcedToken(translateToSuffix ?? LanguageToken(options, track.LanguageCode), track.IsForced), track.TrackNumber, _usedOutputFileNames);
+                            var outputFile = ResolveOutputFileName(inputFile, ForcedCuesCopyOptions(options, track.IsForcedCuesCopy), AppendForcedToken(translateToSuffix ?? LanguageToken(options, track.LanguageCode), track.IsForced), track.TrackNumber, _usedOutputFileNames);
                             EnsureBurnInWritable(outputFile, options);
                             var trackLabel = track.TrackNumber.HasValue ? $"#{track.TrackNumber.Value} " : string.Empty;
                             var langLabel = string.IsNullOrEmpty(track.LanguageCode) ? string.Empty : $"[{track.LanguageCode}] ";
@@ -359,20 +360,7 @@ internal class SubtitleConverter
         {
             var total = track.Subtitle.Paragraphs.Count;
             var forced = track.Subtitle.Paragraphs.Where(p => p.Forced).ToList();
-            var trackLabel = track.TrackNumber.HasValue ? $" track #{track.TrackNumber.Value}" : string.Empty;
-            if (!options.Quiet)
-            {
-                var name = Path.GetFileName(inputFile);
-                if (forced.Count > 0)
-                {
-                    AnsiConsole.MarkupLineInterpolated($"[dim]{name}{trackLabel}: {forced.Count} of {total} cue(s) flagged forced.[/]");
-                }
-                else
-                {
-                    AnsiConsole.MarkupLineInterpolated($"[dim]{name}{trackLabel}: no embedded forced cues detected.[/]");
-                }
-            }
-
+            ReportForcedCues(inputFile, track.TrackNumber, forced.Count, total, options, result);
             if (options.ForcedCues == ForcedCuesMode.Both)
             {
                 expanded.Add(track);
@@ -380,9 +368,6 @@ internal class SubtitleConverter
 
             if (forced.Count == 0)
             {
-                result.Warnings.Add(options.ForcedCues == ForcedCuesMode.Only
-                    ? $"{Path.GetFileName(inputFile)}{trackLabel}: no embedded forced cues detected - nothing saved (--forced-cues:only)."
-                    : $"{Path.GetFileName(inputFile)}{trackLabel}: no embedded forced cues detected - forced-only file not saved.");
                 continue;
             }
 
@@ -396,14 +381,30 @@ internal class SubtitleConverter
         return expanded;
     }
 
+    private static void ReportForcedCues(string inputFile, int? trackNumber, int count, int total,
+        ConversionOptions options, ConversionResult result)
+    {
+        var label = Path.GetFileName(inputFile) + (trackNumber.HasValue ? $" track #{trackNumber}" : string.Empty);
+        if (count == 0)
+        {
+            result.Warnings.Add(options.ForcedCues == ForcedCuesMode.Only
+                ? $"{label}: no embedded forced cues detected - nothing saved (--forced-cues:only)."
+                : $"{label}: no embedded forced cues detected - forced-only file not saved.");
+        }
+        else if (!options.Quiet)
+        {
+            AnsiConsole.MarkupLineInterpolated($"[dim]{label}: {count} of {total} cue(s) flagged forced.[/]");
+        }
+    }
+
     /// <summary>
     /// <c>--forced-cues:both</c> with <c>--output-filename</c>: the full file takes the given
     /// name and the forced-only copy gets ".forced" before the extension ("out.srt" →
     /// "out.forced.srt") instead of the collision fallback "out_2.srt".
     /// </summary>
-    private static ConversionOptions ForcedCuesCopyOptions(ConversionOptions options, ContainerSubtitleLoader.LoadedTrack track)
+    private static ConversionOptions ForcedCuesCopyOptions(ConversionOptions options, bool isForcedCopy)
     {
-        if (!track.IsForcedCuesCopy || options.ForcedCues != ForcedCuesMode.Both || string.IsNullOrEmpty(options.OutputFilename))
+        if (!isForcedCopy || options.ForcedCues != ForcedCuesMode.Both || string.IsNullOrEmpty(options.OutputFilename))
         {
             return options;
         }
@@ -499,30 +500,12 @@ internal class SubtitleConverter
             outputBase = FileNameLengthHelper.Combine(outputFolder, stem, ".sub");
         }
 
-        // Overwrite check is best-effort against the base path. Multi-stream DVDs land
-        // additional outputs at <stem>.<n>.sub which we can't predict without parsing —
-        // those existing files will be overwritten silently. Acceptable for now since
-        // multi-stream DVDs are rare and the user opted into the batch by passing all VOBs.
-        if (!options.Overwrite)
-        {
-            var pair = new[] { outputBase, Path.ChangeExtension(outputBase, ".idx") };
-            foreach (var p in pair)
-            {
-                if (File.Exists(p))
-                {
-                    result.Errors.Add($"Output file already exists: {p}. Pass --overwrite to replace it.");
-                    result.FailedFiles = vobFiles.Count;
-                    return result;
-                }
-            }
-        }
-
         if (!options.Quiet)
         {
             var label = vobFiles.Count == 1
                 ? Path.GetFileName(vobFiles[0])
                 : $"{vobFiles.Count} VOB files";
-            AnsiConsole.MarkupInterpolated($"[dim]vob:[/] [cyan]{label}[/] [dim]->[/] [green]{outputBase}[/]...");
+            AnsiConsole.MarkupInterpolated($"[dim]vob:[/] [cyan]{label}[/]...");
         }
 
         try
@@ -535,7 +518,8 @@ internal class SubtitleConverter
             }
 
             int? dvdTitleNumber = options.TrackNumbers.Count == 1 ? options.TrackNumbers[0] : null;
-            var extraction = VobSubExtractor.Extract(vobFiles, outputBase, dvdTitleNumber);
+            var extraction = VobSubExtractor.Extract(vobFiles, outputBase, dvdTitleNumber, options,
+                (stream, count, total) => ReportForcedCues(vobFiles[0], stream, count, total, options, result));
             var outputs = extraction.Outputs;
             if (!options.Quiet)
             {
@@ -547,6 +531,12 @@ internal class SubtitleConverter
             {
                 var warning = $"{extraction.EncryptedPacks} of {extraction.TotalPacks} subtitle packets are still CSS encrypted - the VOB files were copied without decrypting, so some subtitle images are garbled. Decrypt the DVD with a DVD ripping tool first.";
                 result.Warnings.Add(warning); // listed in the summary at the end
+            }
+
+            if (outputs.Count == 0)
+            {
+                // All streams were skipped by --forced-cues:only.
+                return result;
             }
 
             result.SuccessfulFiles = vobFiles.Count;
@@ -571,12 +561,12 @@ internal class SubtitleConverter
             {
                 if (outputs.Count == 1)
                 {
-                    AnsiConsole.MarkupLine($" [green]done ({outputs[0].Written} subtitle(s)).[/]");
+                    AnsiConsole.MarkupLineInterpolated($" [green]{outputs[0].Path}[/] ({outputs[0].Written} subtitle(s)).");
                 }
                 else
                 {
                     var totalWritten = outputs.Sum(o => o.Written);
-                    AnsiConsole.MarkupLine($" [green]done ({totalWritten} subtitle(s) across {outputs.Count} streams).[/]");
+                    AnsiConsole.MarkupLine($" [green]done ({totalWritten} subtitle(s) across {outputs.Count} files).[/]");
                     foreach (var o in outputs)
                     {
                         AnsiConsole.MarkupLineInterpolated($"  [dim]stream 0x{o.StreamId:X2}:[/] [green]{o.Path}[/] ({o.Written})");
@@ -702,24 +692,11 @@ internal class SubtitleConverter
         FileTimestamps? sourceTimestamps,
         Func<IReadOnlyList<BitmapSubtitleLoader.BitmapSubtitleItem>> load)
     {
-        var outputFile = ResolveOutputFileName(inputFile, options, usedNames: _usedOutputFileNames);
-        if (!options.Quiet)
-        {
-            AnsiConsole.MarkupInterpolated($"[dim]{fileIndex}:[/] [cyan]{Path.GetFileName(inputFile)}[/] [dim](img→img)→[/] [green]{outputFile}[/]...");
-        }
-
         IReadOnlyList<BitmapSubtitleLoader.BitmapSubtitleItem>? items = null;
         try
         {
             items = load();
-            WritePreservedBitmaps(items, outputFile, options);
-            result.SuccessfulFiles++;
-            ApplySourceTimestamp(sourceTimestamps, outputFile);
-            result.Files.Add(new FileConversionResult(inputFile, outputFile, true, null));
-            if (!options.Quiet)
-            {
-                AnsiConsole.MarkupLine($" [green]done ({items.Count} bitmap(s)).[/]");
-            }
+            WriteBitmapOutputs(items, inputFile, options, result, fileIndex, sourceTimestamps);
         }
         catch (Exception ex) when (!CliCancellation.IsCancellationRequested)
         {
@@ -784,30 +761,15 @@ internal class SubtitleConverter
         {
             var isVobSub = track.CodecId.Equals("S_VOBSUB", StringComparison.OrdinalIgnoreCase);
             var isDvbSub = track.CodecId.Equals("S_DVBSUB", StringComparison.OrdinalIgnoreCase);
-            var outputFile = ResolveOutputFileName(
-                inputFile, options, AppendForcedToken(LanguageToken(options, ContainerSubtitleLoader.SanitizeLang(track.Language)), track.IsForced), track.TrackNumber, _usedOutputFileNames);
-
-            if (!options.Quiet)
-            {
-                var trackLabel = $"#{track.TrackNumber} ";
-                var kind = isVobSub ? "VobSub" : isDvbSub ? "DVB" : "PGS";
-                AnsiConsole.MarkupInterpolated($"[dim]{fileIndex}:[/] [cyan]{Path.GetFileName(inputFile)}[/] [yellow]{trackLabel}[/][dim]({kind} img→img)→[/] [green]{outputFile}[/]...");
-            }
-
             IReadOnlyList<BitmapSubtitleLoader.BitmapSubtitleItem>? items = null;
             try
             {
                 items = isVobSub ? BitmapSubtitleLoader.LoadMatroskaVobSub(matroska, track)
                     : isDvbSub ? BitmapSubtitleLoader.LoadMatroskaDvbSub(matroska, track)
                     : BitmapSubtitleLoader.LoadMatroskaPgs(matroska, track);
-                WritePreservedBitmaps(items, outputFile, options);
-                result.SuccessfulFiles++;
-                ApplySourceTimestamp(sourceTimestamps, outputFile);
-                result.Files.Add(new FileConversionResult(inputFile, outputFile, true, null));
-                if (!options.Quiet)
-                {
-                    AnsiConsole.MarkupLine($" [green]done ({items.Count} bitmap(s)).[/]");
-                }
+                WriteBitmapOutputs(items, inputFile, options, result, fileIndex, sourceTimestamps,
+                    LanguageToken(options, ContainerSubtitleLoader.SanitizeLang(track.Language)), track.TrackNumber, track.IsForced,
+                    isVobSub ? "VobSub" : isDvbSub ? "DVB" : "PGS");
             }
             catch (Exception ex) when (!CliCancellation.IsCancellationRequested)
             {
@@ -869,23 +831,10 @@ internal class SubtitleConverter
             // de-duplication fallback for overwrite collisions), so pass the PID *as* the
             // language suffix to keep each PID's output stably named — otherwise multiple
             // PIDs would collide and only differ by an opaque "_2", "_3" rotation.
-            var outputFile = ResolveOutputFileName(inputFile, options, languageSuffix: $"dvb_pid{pid}", trackNumber: pid, usedNames: _usedOutputFileNames);
-
-            if (!options.Quiet)
-            {
-                AnsiConsole.MarkupInterpolated($"[dim]{fileIndex}:[/] [cyan]{Path.GetFileName(inputFile)}[/] [yellow]PID {pid} [/][dim](DVB img→img)→[/] [green]{outputFile}[/]...");
-            }
-
             try
             {
-                WritePreservedBitmaps(items, outputFile, options);
-                result.SuccessfulFiles++;
-                ApplySourceTimestamp(sourceTimestamps, outputFile);
-                result.Files.Add(new FileConversionResult(inputFile, outputFile, true, null));
-                if (!options.Quiet)
-                {
-                    AnsiConsole.MarkupLine($" [green]done ({items.Count} bitmap(s)).[/]");
-                }
+                WriteBitmapOutputs(items, inputFile, options, result, fileIndex, sourceTimestamps,
+                    $"dvb_pid{pid}", pid, kind: "DVB", trackLabel: $"PID {pid} ");
             }
             catch (Exception ex) when (!CliCancellation.IsCancellationRequested)
             {
@@ -976,24 +925,10 @@ internal class SubtitleConverter
         foreach (var (items, streamNumber) in streams)
         {
             var languageSuffix = allStreams.Count > 1 && streamNumber.HasValue ? $"xsub_track{streamNumber.Value}" : null;
-            var outputFile = ResolveOutputFileName(inputFile, options, languageSuffix, streamNumber, _usedOutputFileNames);
-
-            if (!options.Quiet)
-            {
-                var trackLabel = streamNumber.HasValue ? $"#{streamNumber.Value} " : string.Empty;
-                AnsiConsole.MarkupInterpolated($"[dim]{fileIndex}:[/] [cyan]{Path.GetFileName(inputFile)}[/] [yellow]{trackLabel}[/][dim](XSUB img→img)→[/] [green]{outputFile}[/]...");
-            }
-
             try
             {
-                WritePreservedBitmaps(items, outputFile, options);
-                result.SuccessfulFiles++;
-                ApplySourceTimestamp(sourceTimestamps, outputFile);
-                result.Files.Add(new FileConversionResult(inputFile, outputFile, true, null));
-                if (!options.Quiet)
-                {
-                    AnsiConsole.MarkupLine($" [green]done ({items.Count} bitmap(s)).[/]");
-                }
+                WriteBitmapOutputs(items, inputFile, options, result, fileIndex, sourceTimestamps,
+                    languageSuffix, streamNumber, kind: "XSUB");
             }
             catch (Exception ex) when (!CliCancellation.IsCancellationRequested)
             {
@@ -1047,12 +982,55 @@ internal class SubtitleConverter
         }
     }
 
+    private void WriteBitmapOutputs(
+        IReadOnlyList<BitmapSubtitleLoader.BitmapSubtitleItem> items, string inputFile,
+        ConversionOptions options, ConversionResult result, int fileIndex, FileTimestamps? sourceTimestamps,
+        string? language = null, int? trackNumber = null, bool forcedTrack = false, string? kind = null, string? trackLabel = null)
+    {
+        ThrowOnUnsupportedImagePassThroughOptions(options);
+        if (options.ForcedCues != ForcedCuesMode.Only)
+        {
+            WriteOutput(items, false);
+        }
+
+        if (options.ForcedCues != ForcedCuesMode.All)
+        {
+            // Both outputs borrow the same bitmaps. The loader's caller disposes them once.
+            var forced = items.Where(item => item.IsForced).ToList();
+            ReportForcedCues(inputFile, trackNumber, forced.Count, items.Count, options, result);
+            if (forced.Count > 0)
+            {
+                WriteOutput(forced, true);
+            }
+        }
+
+        void WriteOutput(IReadOnlyList<BitmapSubtitleLoader.BitmapSubtitleItem> cues, bool forcedCopy)
+        {
+            var outputFile = ResolveOutputFileName(inputFile, ForcedCuesCopyOptions(options, forcedCopy),
+                AppendForcedToken(language, forcedTrack || forcedCopy), trackNumber, _usedOutputFileNames);
+            if (!options.Quiet)
+            {
+                var label = trackLabel ?? (trackNumber.HasValue ? $"#{trackNumber} " : string.Empty);
+                var source = kind == null ? "img" : $"{kind} img";
+                AnsiConsole.MarkupInterpolated($"[dim]{fileIndex}:[/] [cyan]{Path.GetFileName(inputFile)}[/] [yellow]{label}[/][dim]({source}→img)→[/] [green]{outputFile}[/]...");
+            }
+
+            WritePreservedBitmaps(cues, outputFile, options);
+            result.SuccessfulFiles++;
+            ApplySourceTimestamp(sourceTimestamps, outputFile);
+            result.Files.Add(new FileConversionResult(inputFile, outputFile, true, null));
+            if (!options.Quiet)
+            {
+                AnsiConsole.MarkupLine($" [green]done ({cues.Count} bitmap(s)).[/]");
+            }
+        }
+    }
+
     private static void WritePreservedBitmaps(
         IReadOnlyList<BitmapSubtitleLoader.BitmapSubtitleItem> items,
         string outputFile,
         ConversionOptions options)
     {
-        ThrowOnUnsupportedImagePassThroughOptions(options);
         var handler = ImageOutputWriter.TryCreateHandler(LibSEIntegration.NormalizeFormatName(options.Format))
             ?? throw new InvalidOperationException($"No image handler for format '{options.Format}'");
         var outputDir = Path.GetDirectoryName(outputFile);
@@ -1370,8 +1348,10 @@ internal class SubtitleConverter
     {
         bool TryReserve(string path) => usedNames == null || usedNames.Add(Path.GetFullPath(path));
 
-        bool Taken(string path) => Path.Exists(path) ||
-            (path.EndsWith(".sub", StringComparison.OrdinalIgnoreCase) && Path.Exists(Path.ChangeExtension(path, ".idx")));
+        bool IndexExists(string path) => path.EndsWith(".sub", StringComparison.OrdinalIgnoreCase) &&
+            Path.Exists(Path.ChangeExtension(path, ".idx"));
+
+        bool Taken(string path) => Path.Exists(path) || IndexExists(path);
 
         string folder;
         string stem;
@@ -1387,7 +1367,7 @@ internal class SubtitleConverter
             folder = Path.GetDirectoryName(path) ?? string.Empty;
             stem = Path.GetFileNameWithoutExtension(path);
             extension = Path.GetExtension(path);
-            if ((options.Overwrite || !File.Exists(path)) && TryReserve(path))
+            if ((options.Overwrite || (!File.Exists(path) && !IndexExists(path))) && TryReserve(path))
             {
                 return path;
             }
@@ -1490,7 +1470,7 @@ internal class SubtitleConverter
     }
 }
 
-/// <summary><c>--forced-cues</c>: all cues, only the cues flagged forced, or both files from one OCR run.</summary>
+/// <summary><c>--forced-cues</c>: all cues, only the cues flagged forced, or both files in one run.</summary>
 internal enum ForcedCuesMode
 {
     All,

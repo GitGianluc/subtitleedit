@@ -855,6 +855,8 @@ public class SettingsPage : UserControl
             new SettingsItem(Se.Language.General.VideoPlayer, MakeVideoPlayerComboBox),
             new SettingsItem(Se.Language.Options.Settings.VideoControls,
                 () => UiUtil.MakeButton(Se.Language.Options.Settings.VideoControlsEdit, _vm.EditVideoControlsCommand)),
+            MakeCheckboxSetting(Se.Language.Options.Settings.ShowFrameRateAfterVideoFileName, nameof(_vm.ShowFrameRateAfterVideoFileName)),
+            MakeCheckboxSetting(Se.Language.Options.Settings.ShowResolutionAfterVideoFileName, nameof(_vm.ShowResolutionAfterVideoFileName)),
             MakeCheckboxSetting(Se.Language.Options.Settings.FullscreenHideControls, nameof(_vm.FullscreenHideControls)),
             MakeCheckboxSetting(Se.Language.Options.Settings.AutoOpenVideoFile, nameof(_vm.AutoOpenVideoFile)),
             MakeCheckboxSetting(Se.Language.Options.Settings.AutoDetectSmpteTiming, nameof(_vm.AutoDetectSmpteTiming)),
@@ -1250,6 +1252,17 @@ public class SettingsPage : UserControl
         [
             new SettingsItem(Se.Language.General.Theme, () => ThemePicker.Make(_vm)),
             MakeCheckboxSetting(Se.Language.Options.Settings.AnimateEmptyVideoBackdrop, nameof(_vm.AnimateEmptyVideoBackdrop)),
+            new SettingsItem(Se.Language.Options.Settings.HighlightFrequentMenuCommands, () =>
+            {
+                var toggle = EditorChrome.MakeSwitch(nameof(_vm.HighlightFrequentMenuCommands), null, _vm);
+                ToolTip.SetTip(toggle, Se.Language.Options.Settings.HighlightFrequentMenuCommandsHint);
+                return toggle;
+            })
+            {
+                IsSwitch = true,
+                TrailingFactory = () => UiUtil.MakeButton(Se.Language.General.ClearHistory, _vm.ClearMenuHistoryCommand),
+                SearchTerms = ["Highlight frequently used menu commands", Se.Language.General.ClearHistory],
+            },
             new SettingsItem(Se.Language.Options.Settings.IconTheme, () => UiUtil.MakeComboBox(_vm.IconThemes, _vm, nameof(_vm.SelectedIconTheme))),
             MakeCheckboxSetting(Se.Language.Options.Settings.MatchIconColorToTheme, nameof(_vm.MatchIconColorToTheme)),
             new SettingsItem(Se.Language.Options.Settings.UiScale, () => UiUtil.MakeNumericUpDownInt(

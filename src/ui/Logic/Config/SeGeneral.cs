@@ -194,6 +194,16 @@ public partial class SeGeneral
     public bool ForceCrLfOnSave { get; set; }
 
     /// <summary>
+    /// Prefer native Wayland on Linux at startup, falling back to X11 when unavailable.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? LinuxUseWayland
+    {
+        get => OperatingSystem.IsLinux() ? field ?? false : null;
+        set;
+    }
+
+    /// <summary>
     /// Linux only: copy text via xclip/wl-copy instead of Avalonia's X11 clipboard, which turns
     /// non-ASCII characters into '?' for apps requesting the X11 STRING target (issue #15488).
     /// Falls back to Avalonia when neither tool is installed.
@@ -318,6 +328,8 @@ public partial class SeGeneral
     /// dialog can offer them for one-click reuse instead of retyping the same time code every
     /// time (SE 4 parity). Capped at ten entries by the dialog.
     /// </summary>
+    public List<string> CommandPaletteHistory { get; set; } = [];
+    public Dictionary<string, MenuCommandUsage> MenuCommandHistory { get; set; } = [];
     public List<long> VideoOffsetHistoryInMs { get; set; } = new List<long>();
 
     // The "Set video offset" switches, remembered so reopening the dialog (to Reset, say) does

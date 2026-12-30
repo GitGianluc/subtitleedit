@@ -237,6 +237,8 @@ public class LanguageSettings
     public string VideoControlsPlayerName { get; set; }
     public string VideoControlsPreviousSubtitle { get; set; }
     public string VideoControlsNextSubtitle { get; set; }
+    public string ShowFrameRateAfterVideoFileName { get; set; }
+    public string ShowResolutionAfterVideoFileName { get; set; }
     public string FullscreenHideControls { get; set; }
     public string ShowSecondarySubtitleDialog { get; set; }
     public string RememberSecondarySubtitleFile { get; set; }
@@ -420,6 +422,8 @@ public class LanguageSettings
     public string WaveformToolbarItems { get; set; }
     public string MatchIconColorToTheme { get; set; }
     public string AnimateEmptyVideoBackdrop { get; set; }
+    public string HighlightFrequentMenuCommands { get; set; }
+    public string HighlightFrequentMenuCommandsHint { get; set; }
     public string ShowActorName { get; set; }
     public string ActorNameSize { get; set; }
     public string UseActorColors { get; set; }
@@ -684,6 +688,8 @@ public class LanguageSettings
         VideoControlsPlayerName = "Video player name";
         VideoControlsPreviousSubtitle = "Previous subtitle";
         VideoControlsNextSubtitle = "Next subtitle";
+        ShowFrameRateAfterVideoFileName = "Show frame rate after video file name";
+        ShowResolutionAfterVideoFileName = "Show resolution after video file name";
         FullscreenHideControls = "Hide video controls in full-screen";
         ShowSecondarySubtitleDialog = "Show style dialog when opening a second subtitle file";
         RememberSecondarySubtitleFile = "Remember second subtitle file";
@@ -873,6 +879,8 @@ public class LanguageSettings
         WaveformToolbarItems = "Waveform toolbar items";
         MatchIconColorToTheme = "Match icon color to theme foreground color";
         AnimateEmptyVideoBackdrop = "Animate empty video backdrop";
+        HighlightFrequentMenuCommands = "Show frequent menu commands in bold";
+        HighlightFrequentMenuCommandsHint = "Show up to three commands per menu in bold after five uses. Recent choices count more.";
         ShowActorName = "Show actor name";
         ActorNameSize = "Actor name size (%)";
         UseActorColors = "Use actor colors";

@@ -18,6 +18,7 @@ All listed files exist on disk. Filenames are stable and may be linked from `../
 - `main-window-theme-classic.png` — Main window in the Classic theme
 - `main-window-layout.png` — Main window layout
 - `main-menu-bar.png` — Menu bar with a menu expanded
+- `frequent-menu.png` — Three frequently used commands in the Edit menu
 - `main-toolbar.png` — Toolbar buttons
 - `main-subtitle-grid.png` — Subtitle grid with some lines selected
 - `main-text-editor.png` — Text editor with time code controls
@@ -180,7 +181,7 @@ Used by `../reference/assa-override-tags.md` to illustrate individual override t
 - `subtitle-grid-column-menu.png` — Subtitle grid column menu
 - `text-editor.png` — Text editor standalone
 - `statistics.png` — Statistics window
-- `command-palette.png` — Command palette with a search typed
+- `command-palette.png` — Command palette with recent commands and shortcut keys
 
 ## Options
 

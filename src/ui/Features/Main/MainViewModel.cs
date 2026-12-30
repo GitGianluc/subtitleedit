@@ -6920,7 +6920,8 @@ public partial class MainViewModel :
         }
 
         var fileName = await _fileHelper.PickOpenFile(Window!, Se.Language.General.OpenImageBasedSubtitle, Se.Language.General.ImageBasedSubtitles, "*.sup;*.sub;*.ifo;*.vob;*.ts;*.m2ts;*.mts;*.rec;*.mkv;*.mks;*.mp4;*.m4v;*.mov;*.3gp;*.avi;*.divx;*.xml;*.ttml;*.dfxp;*.vtt;*.webvtt",
-            Se.Language.General.AllFiles, "*.*");
+            Se.Language.General.AllFiles, "*.*",
+            folderKey: LastOpenFolders.Subtitles);
         if (string.IsNullOrEmpty(fileName))
         {
             _shortcutManager.ClearKeys();
@@ -6940,7 +6941,8 @@ public partial class MainViewModel :
         }
 
         var fileName = await _fileHelper.PickOpenFile(Window!, Se.Language.General.OpenImageBasedSubtitle, Se.Language.General.ImageBasedSubtitles, "*.sup;*.sub;*.ts;*.m2ts;*.mts;*.rec;*.mkv;*.mks;*.mp4;*.m4v;*.mov;*.3gp;*.avi;*.divx;*.xml;*.ttml;*.dfxp;*.vtt;*.webvtt",
-            Se.Language.General.AllFiles, "*.*");
+            Se.Language.General.AllFiles, "*.*",
+            folderKey: LastOpenFolders.Subtitles);
         if (string.IsNullOrEmpty(fileName))
         {
             _shortcutManager.ClearKeys();
@@ -9113,43 +9115,34 @@ public partial class MainViewModel :
             return;
         }
 
-        if (IsMp4LikeFile(_videoFileName))
+        var videoFileName = _videoFileName ?? string.Empty;
+        var mediaInfo = _mediaInfo;
+        var subtitle = GetUpdateSubtitle();
+        while (true)
         {
-            var mp4Result = await ShowDialogAsync<EmbeddedSubtitlesEditMp4Window, EmbeddedSubtitlesEditMp4ViewModel>(vm =>
+            string? nextVideo;
+            if (EmbeddedVideoPicker.GetFormat(videoFileName) == EmbeddedVideoFormat.Mp4)
             {
-                vm.Initialize(_videoFileName ?? string.Empty, GetUpdateSubtitle(), SelectedSubtitleFormat, _mediaInfo);
-            });
+                var result = await ShowDialogAsync<EmbeddedSubtitlesEditMp4Window, EmbeddedSubtitlesEditMp4ViewModel>(vm =>
+                    vm.Initialize(videoFileName, subtitle, SelectedSubtitleFormat, mediaInfo));
+                nextVideo = result.NextVideoFileName;
+            }
+            else
+            {
+                var result = await ShowDialogAsync<EmbeddedSubtitlesEditWindow, EmbeddedSubtitlesEditViewModel>(vm =>
+                    vm.Initialize(videoFileName, subtitle, SelectedSubtitleFormat, mediaInfo));
+                nextVideo = result.NextVideoFileName;
+            }
 
-            if (!mp4Result.OkPressed)
+            if (nextVideo == null)
             {
                 return;
             }
 
-            return;
+            // A different container needs its own editor and a fresh probe of the selected file.
+            videoFileName = nextVideo;
+            mediaInfo = null;
         }
-
-        var result = await ShowDialogAsync<EmbeddedSubtitlesEditWindow, EmbeddedSubtitlesEditViewModel>(vm =>
-        {
-            vm.Initialize(_videoFileName ?? string.Empty, GetUpdateSubtitle(), SelectedSubtitleFormat, _mediaInfo);
-        });
-
-        if (!result.OkPressed)
-        {
-            return;
-        }
-    }
-
-    private static bool IsMp4LikeFile(string? fileName)
-    {
-        if (string.IsNullOrEmpty(fileName))
-        {
-            return false;
-        }
-
-        var ext = Path.GetExtension(fileName);
-        return ext.Equals(".mp4", StringComparison.OrdinalIgnoreCase)
-            || ext.Equals(".m4v", StringComparison.OrdinalIgnoreCase)
-            || ext.Equals(".mov", StringComparison.OrdinalIgnoreCase);
     }
 
     [RelayCommand]
@@ -16487,44 +16480,45 @@ public partial class MainViewModel :
             return;
         }
 
-        // Work on the selected lines in grid order.
-        var selectedItems = new HashSet<SubtitleLineViewModel>(SubtitleGridSelectedItems.Cast<SubtitleLineViewModel>());
-        var ordered = Subtitles.Where(s => selectedItems.Contains(s)).ToList();
-        if (ordered.Count == 0)
+        var selected = SubtitleGridSelectedItems;
+        if (selected.Count == 0)
         {
             return;
         }
 
-        // Apply + Done, like the whole-file menu path: each Apply replaces the current block in the
-        // grid. Track the block by id so repeated passes replace what the previous pass produced -
-        // the removal can drop emptied lines, so the block is not 1:1 with the selection, and the
-        // first pass also collapses a possibly non-contiguous selection into one contiguous block.
-        var blockIds = ordered.Select(s => s.Id).ToHashSet();
+        // ToParagraph creates fresh IDs. Keep the link to the actual grid rows across Apply
+        // passes so a disjoint selection stays in place and retains its original text.
+        var sub = new Subtitle();
+        var rows = new Dictionary<Guid, SubtitleLineViewModel>(selected.Count);
+        foreach (var row in selected)
+        {
+            var paragraph = row.ToParagraph(SelectedSubtitleFormat);
+            sub.Paragraphs.Add(paragraph);
+            rows.Add(paragraph.Id!.Value, row);
+        }
 
         void ApplyToGrid(Subtitle applied)
         {
-            // Each Apply is one undo step. The lines keep their paragraph ids, so ApplyDialogRows
-            // updates the rows in place (keeping the original text) and the user's place in the grid.
             var toolApply = BeginToolApply(Se.Language.Main.Menu.RemoveTextForHearingImpaired);
-            var before = CaptureGridPosition();
             EndToolApply(toolApply, () =>
             {
-                var anchor = Subtitles.FirstOrDefault(s => blockIds.Contains(s.Id));
-                var firstIndex = anchor != null ? Subtitles.IndexOf(anchor) : Subtitles.Count;
-                var kept = Subtitles.Where(s => !blockIds.Contains(s.Id)).ToList();
-                var insertPos = Math.Min(firstIndex, kept.Count);
-                var newLines = applied.Paragraphs.Select(p => new SubtitleLineViewModel(p, SelectedSubtitleFormat)).ToList();
-                kept.InsertRange(insertPos, newLines);
+                // Cleanup only changes text or drops emptied paragraphs.
+                var removed = new HashSet<SubtitleLineViewModel>(rows.Values);
+                foreach (var paragraph in applied.Paragraphs)
+                {
+                    var id = paragraph.Id!.Value;
+                    var row = rows[id];
+                    row.Text = paragraph.Text;
+                    removed.Remove(row);
+                }
 
-                ApplyDialogRows(kept, before);
-                blockIds = newLines.Select(s => s.Id).ToHashSet();
+                if (removed.Count > 0)
+                {
+                    rows = rows.Where(pair => !removed.Contains(pair.Value)).ToDictionary();
+                    RemoveRowsAndSelectSurvivor(removed, PickRowToSelectAfterRemoval(removed), IsSubtitleGridFocusedOrFocusDropped());
+                    UpdateGaps();
+                }
             });
-        }
-
-        var sub = new Subtitle();
-        foreach (var line in ordered)
-        {
-            sub.Paragraphs.Add(line.ToParagraph(SelectedSubtitleFormat));
         }
 
         await ShowDialogAsync<RemoveTextForHearingImpairedWindow, RemoveTextForHearingImpairedViewModel>(
@@ -16555,10 +16549,18 @@ public partial class MainViewModel :
             return;
         }
 
-        var subtitle = new Subtitle();
+        // Preserve the document's styles and format metadata without touching its cue list.
+        var format = SelectedSubtitleFormat;
+        var encoding = SelectedEncoding;
+        var subtitle = new Subtitle
+        {
+            Header = _subtitle.Header,
+            Footer = _subtitle.Footer,
+            OriginalFormat = _subtitle.OriginalFormat,
+        };
         foreach (var line in lines)
         {
-            subtitle.Paragraphs.Add(line.ToParagraph(SelectedSubtitleFormat));
+            subtitle.Paragraphs.Add(line.ToParagraph(format));
         }
 
         subtitle.Renumber();
@@ -16573,7 +16575,7 @@ public partial class MainViewModel :
 
         var fileName = await _fileHelper.PickSaveSubtitleFile(
             Window,
-            SelectedSubtitleFormat,
+            format,
             suggestedFileName,
             Se.Language.General.SaveFileAsTitle);
 
@@ -16586,23 +16588,34 @@ public partial class MainViewModel :
 
         try
         {
-            // Binary formats (EBU STL, PAC, ...) can't be written as text - use their binary writer.
-            if (SelectedSubtitleFormat is IBinaryPersistableSubtitle binaryFormat)
+            if (format is IBinaryPersistableSubtitle binaryFormat)
             {
-                if (binaryFormat is Ebu)
+                if (!await _subtitleFileWriter.WriteBinaryAsync(fileName, subtitle, binaryFormat, subtitle.OriginalFormat))
                 {
-                    Ebu.EbuUiHelper ??= new UiEbuSaveHelper();
-                }
-
-                using var ms = new MemoryStream();
-                if (binaryFormat.Save(fileName, ms, subtitle, batchMode: true))
-                {
-                    await File.WriteAllBytesAsync(fileName, ms.ToArray());
+                    ShowStatus(string.Format(Se.Language.General.CouldNotSaveFileXErrorY, fileName, string.Empty));
+                    return;
                 }
             }
             else
             {
-                await File.WriteAllTextAsync(fileName, subtitle.ToText(SelectedSubtitleFormat), new UTF8Encoding(true));
+                if (!await ConfirmFormatLimitsBeforeSave(subtitle, format))
+                {
+                    return;
+                }
+
+                var text = subtitle.ToText(format);
+                if (Se.Settings.General.ForceCrLfOnSave)
+                {
+                    text = EncodingHelper.ForceCrLf(text);
+                }
+
+                var outputEncoding = await ChooseSaveEncoding(text, encoding, isAutoSave: false);
+                if (outputEncoding == null)
+                {
+                    return;
+                }
+
+                await _subtitleFileWriter.WriteTextAsync(fileName, text, outputEncoding);
             }
 
             ShowStatus(string.Format(Se.Language.General.SavedChangesToX, fileName));
@@ -16630,14 +16643,14 @@ public partial class MainViewModel :
         _oldSpectrogramStyle = Se.Settings.Waveform.SpectrogramStyle;
         _oldFfmpegUseCenterChannelOnly = Se.Settings.General.FfmpegUseCenterChannelOnly;
 
-        var oldSettngsSerialized = SettingsChangeSnapshot.Take();
+        var oldSettingsSerialized = SettingsChangeSnapshot.Take();
 
         // Restore the remembered size/state before the window is shown - restoring it on Loaded
         // showed the window at its default size first and then visibly grew/maximized it.
         var viewModel = await ShowDialogAsync<SettingsWindow, SettingsViewModel>(
             vm =>
             {
-                vm.Initialize(this);
+                vm.Initialize(this, oldSettingsSerialized);
                 vm.InitialSearchText = searchText;
             }, UiUtil.RestoreWindowPosition);
 
@@ -16651,28 +16664,12 @@ public partial class MainViewModel :
         // by OK rebuild the layout - and with it the video player - a second time, which is what
         // rewound the video: the second rebuild sampled the position from a player that was
         // still restoring the position the first one gave it (issue #14218).
-        var baselineSerialized = viewModel.AppliedSettingsSnapshot ?? oldSettngsSerialized;
+        var baselineSerialized = viewModel.AppliedSettingsSnapshot ?? oldSettingsSerialized;
         var newSettingsSerialized = SettingsChangeSnapshot.Take();
 
         if (baselineSerialized != newSettingsSerialized)
         {
-            // Apply the video controls layout (order + visibility) directly on
-            // the existing VideoPlayerControl. It only rearranges the existing
-            // controls - no new control, no new native HWND, no layout
-            // rebuild. The full ApplySettings path below only runs when
-            // *other* settings changed, which is what avoided #10815 in beta 26
-            // via the Dispatcher.Post defer but apparently still races the
-            // modal teardown on some Windows configurations (re-reported in
-            // beta 30, comment 4526345049 on the issue). Removing the trigger
-            // entirely for these toggles is more robust than tightening the
-            // defer priority.
-            var vp = GetVideoPlayerControl();
-            if (vp != null)
-            {
-                vp.ApplyControlsLayout(Se.Settings.Video.ControlsItems);
-            }
-
-            if (OnlyVideoPlayerVisibilityFlagsChanged(baselineSerialized, newSettingsSerialized))
+            if (TryApplyVideoDisplaySettings(baselineSerialized, newSettingsSerialized))
             {
                 return;
             }
@@ -16687,17 +16684,22 @@ public partial class MainViewModel :
         }
     }
 
-    /// <summary>
-    /// True iff the two serialized <see cref="Se.Settings"/> snapshots differ
-    /// only in <c>Video.ControlsItems</c>.
-    /// Callers use this to skip the heavyweight <see cref="ApplySettings"/>
-    /// path (which rebuilds the entire layout and recreates the video player's
-    /// native HWND) when the only changes are visibility flags that can be
-    /// applied in place on the existing <see cref="VideoPlayerControl"/>.
-    /// Conservative on parse failure: returns false so the caller still
-    /// performs the full rebuild.
-    /// </summary>
-    private static bool OnlyVideoPlayerVisibilityFlagsChanged(string oldJson, string newJson)
+    // Both Apply and OK can update the controls in place. Recreating the native player
+    // during modal teardown can freeze the main window on Windows (#10815).
+    internal bool TryApplyVideoDisplaySettings(string before, string after)
+    {
+        if (before == after || !OnlyVideoDisplaySettingsChanged(before, after))
+        {
+            return false;
+        }
+
+        var player = GetVideoPlayerControl();
+        player?.ApplyControlsLayout(Se.Settings.Video.ControlsItems);
+        player?.RefreshVideoFileName();
+        return true;
+    }
+
+    internal static bool OnlyVideoDisplaySettingsChanged(string oldJson, string newJson)
     {
         try
         {
@@ -16708,7 +16710,7 @@ public partial class MainViewModel :
                 return false;
             }
 
-            // Mask both flag fields to the same canonical value in both trees.
+            // Mask the display settings to the same canonical value in both trees.
             // If the trees are equal after masking, those flags were the only
             // differences. The fields may legitimately be absent from a JSON
             // snapshot (older settings file), in which case the masking is a
@@ -16731,6 +16733,8 @@ public partial class MainViewModel :
             && videoNode is JsonObject videoObj)
         {
             videoObj["ControlsItems"] = null;
+            videoObj[nameof(SeVideo.ShowFrameRateAfterVideoFileName)] = null;
+            videoObj[nameof(SeVideo.ShowResolutionAfterVideoFileName)] = null;
         }
     }
 
@@ -22537,6 +22541,7 @@ public partial class MainViewModel :
         var parent = (Control)control.Parent!;
 
         _fullScreenVideoPlayerControl = InitVideoPlayer.MakeVideoPlayer();
+        _fullScreenVideoPlayerControl.VideoFileNameSuffix = GetVideoFileNameSuffix;
         _fullScreenVideoPlayerControl.IsFullScreen = true;
         _fullScreenVideoPlayerControl.PreviousSubtitleCommand = PlayPreviousCommand;
         _fullScreenVideoPlayerControl.NextSubtitleCommand = PlayNextCommand;
@@ -30964,18 +30969,26 @@ public partial class MainViewModel :
     private readonly SubtitleFileWriter _subtitleFileWriter = new();
     private DateTime _nextAutoSaveErrorLogUtc;
 
-    private async Task ReportSaveFailureAsync(Exception ex, string fileName, bool isAutoSave, string document)
+    private void LogSaveFailure(Exception ex, string message, bool isAutoSave)
     {
-        // A locked file can fail on every auto-save tick while it remains dirty.
-        if (!isAutoSave || DateTime.UtcNow >= _nextAutoSaveErrorLogUtc)
+        if (isAutoSave)
         {
-            SeLogger.Error(ex, $"{(isAutoSave ? "Auto-save" : "Save")} failed for {document} (0x{ex.HResult:X8})");
-            if (isAutoSave)
+            // A dirty document can fail on every timer tick. Share one limit across auto-save errors.
+            var now = DateTime.UtcNow;
+            if (now < _nextAutoSaveErrorLogUtc)
             {
-                _nextAutoSaveErrorLogUtc = DateTime.UtcNow.AddMinutes(1);
+                return;
             }
+
+            _nextAutoSaveErrorLogUtc = now.AddMinutes(1);
         }
 
+        SeLogger.Error(ex, $"{message} (0x{ex.HResult:X8})");
+    }
+
+    private async Task ReportSaveFailureAsync(Exception ex, string fileName, bool isAutoSave, string document)
+    {
+        LogSaveFailure(ex, $"{(isAutoSave ? "Auto-save" : "Save")} failed for {document}", isAutoSave);
         var message = string.Format(Se.Language.General.CouldNotSaveFileXErrorY, fileName, ex.Message);
         if (isAutoSave)
         {
@@ -31506,46 +31519,50 @@ public partial class MainViewModel :
         }
     }
 
-    /// <summary>
-    /// Returns false if the user cancelled the save because some subtitles exceed the format's limits.
-    /// </summary>
-    /// <summary>
-    /// Code page encodings (Windows-1250, 1252, ...) write the characters they lack as '?', so
-    /// warn before saving and offer UTF-8 instead (#17497, as SE 4 did). "Save as UTF-8" switches
-    /// <see cref="SelectedEncoding"/>, which the caller then writes with. Auto-save never opens a
-    /// dialog: it saves as-is and names the lost characters in the status bar.
-    /// Returns false when the user cancels.
-    /// </summary>
     private async Task<bool> ConfirmEncodingCanSave(string text, bool isAutoSave)
     {
-        if (!Se.Settings.General.ShowEncodingWarning || SelectedEncoding == null || SelectedEncoding.IsUtf8)
+        var encoding = await ChooseSaveEncoding(text, SelectedEncoding, isAutoSave);
+        if (encoding == null)
         {
-            return true;
+            return false;
         }
 
-        var lost = EncodingHelper.GetCharactersNotEncodable(text, SelectedEncoding.Encoding);
+        SelectedEncoding = encoding;
+        return true;
+    }
+
+    // A subset export may need UTF-8 without changing the open document's encoding.
+    // Auto-save only warns in the status bar and never opens a dialog (#17497).
+    private async Task<TextEncoding?> ChooseSaveEncoding(string text, TextEncoding encoding, bool isAutoSave)
+    {
+        if (!Se.Settings.General.ShowEncodingWarning || encoding == null || encoding.IsUtf8)
+        {
+            return encoding;
+        }
+
+        var lost = EncodingHelper.GetCharactersNotEncodable(text, encoding.Encoding);
         if (lost.Count == 0)
         {
-            return true;
+            return encoding;
         }
 
         const int maxShown = 40;
         var characters = string.Join(" ", lost.Take(maxShown)) + (lost.Count > maxShown ? " …" : string.Empty);
         if (isAutoSave)
         {
-            ShowStatus(string.Format(Se.Language.Main.AutoSaveCharactersLostXY, SelectedEncoding.DisplayName, characters));
-            return true;
+            ShowStatus(string.Format(Se.Language.Main.AutoSaveCharactersLostXY, encoding.DisplayName, characters));
+            return encoding;
         }
 
         if (Window == null)
         {
-            return true;
+            return encoding;
         }
 
         var (choice, doNotAskAgain) = await MessageBox.ShowWithDoNotAskAgain(
             Window,
             Se.Language.Main.EncodingWarningTitle,
-            string.Format(Se.Language.Main.EncodingWarningCharactersLostXY, SelectedEncoding.DisplayName, characters),
+            string.Format(Se.Language.Main.EncodingWarningCharactersLostXY, encoding.DisplayName, characters),
             Se.Language.Main.FormatLimitWarningDoNotShowAgain,
             MessageBoxButtons.Cancel,
             MessageBoxIcon.Warning,
@@ -31554,7 +31571,7 @@ public partial class MainViewModel :
 
         if (choice is MessageBoxResult.Cancel or MessageBoxResult.None)
         {
-            return false;
+            return null;
         }
 
         if (doNotAskAgain)
@@ -31567,12 +31584,15 @@ public partial class MainViewModel :
             var utf8Variant = Se.Settings.General.AutoConvertToUtf8WithoutBom
                 ? TextEncoding.Utf8WithoutBom
                 : TextEncoding.Utf8WithBom;
-            SelectedEncoding = Encodings.First(p => p.DisplayName == utf8Variant);
+            encoding = Encodings.First(p => p.DisplayName == utf8Variant);
         }
 
-        return true;
+        return encoding;
     }
 
+    /// <summary>
+    /// Returns false if the user cancelled the save because some subtitles exceed the format's limits.
+    /// </summary>
     private async Task<bool> ConfirmFormatLimitsBeforeSave(Subtitle subtitle, SubtitleFormat format)
     {
         if (!Se.Settings.General.ShowFormatLimitWarning || Window == null)
@@ -32450,45 +32470,61 @@ public partial class MainViewModel :
             {
                 if (Window != null)
                 {
-                    // Only claim focus while SE itself still holds the foreground - this runs a
-                    // second after startup, and activating unconditionally would pull SE back over
-                    // another application the user switched to while SE was loading.
-                    //
-                    // Undocked mode is the exception: the video and waveform windows created during
-                    // startup could end up in the foreground instead of the main window (#13569).
-                    // ShowIndependentWindow no longer activates them, so this is a fallback for
-                    // window managers that ignore ShowActivated - scoped to the two undocked
-                    // windows so a dialog (or any window the user focused on purpose) keeps the
-                    // foreground, and skipped while a modal dialog is open (#13405) or the main
-                    // window is minimized, where Activate() would misfire.
-                    //
-                    // Never pull focus away from where the user already put it during that second:
-                    // typing in the text box, or navigating the menu bar, must not be yanked over
-                    // to the grid mid-keystroke.
-                    var userHoldsFocus = IsTextInputFocused() || IsMainMenuFocused() || Menu is { IsOpen: true };
-                    if (Window.IsActive)
-                    {
-                        if (!userHoldsFocus)
-                        {
-                            TableViewExtras.FocusRow(SubtitleGrid);
-                        }
-                    }
-                    else if (IsUndockedWindowActive() &&
-                             !WindowService.IsModalDialogOpen &&
-                             Window.WindowState != WindowState.Minimized)
-                    {
-                        Window.Activate();
-                        if (!userHoldsFocus)
-                        {
-                            TableViewExtras.FocusRow(SubtitleGrid);
-                        }
-                    }
-
+                    RestoreStartupFocus();
                     UpdateSurroundWithMenuItems();
                     UpdateCustomSearchMenuItems();
                 }
             });
         });
+    }
+
+    internal void RestoreStartupFocus()
+    {
+        if (Window == null)
+        {
+            return;
+        }
+
+        // Only claim focus while SE itself still holds the foreground - this runs a
+        // second after startup, and activating unconditionally would pull SE back over
+        // another application the user switched to while SE was loading.
+        //
+        // Undocked mode is the exception: the video and waveform windows created during
+        // startup could end up in the foreground instead of the main window (#13569).
+        // ShowIndependentWindow no longer activates them, so this is a fallback for
+        // window managers that ignore ShowActivated - scoped to the two undocked
+        // windows so a dialog (or any window the user focused on purpose) keeps the
+        // foreground, and skipped while a modal dialog is open (#13405) or the main
+        // window is minimized, where Activate() would misfire.
+        //
+        // A timeline drag gives the waveform focus. Activating the main window would
+        // also steal Escape or Enter from an undocked waveform.
+        if (AudioVisualizer?.IsFocused == true)
+        {
+            return;
+        }
+
+        // Preserve typing and menu navigation. A GridSplitter also cancels its
+        // current resize if focus moves to the subtitle grid during a drag.
+        var userHoldsFocus = IsTextInputFocused() || IsMainMenuFocused() || Menu is { IsOpen: true } ||
+                             Window.FocusManager?.GetFocusedElement() is GridSplitter;
+        if (Window.IsActive)
+        {
+            if (!userHoldsFocus)
+            {
+                TableViewExtras.FocusRow(SubtitleGrid);
+            }
+        }
+        else if (IsUndockedWindowActive() &&
+                 !WindowService.IsModalDialogOpen &&
+                 Window.WindowState != WindowState.Minimized)
+        {
+            Window.Activate();
+            if (!userHoldsFocus)
+            {
+                TableViewExtras.FocusRow(SubtitleGrid);
+            }
+        }
     }
 
     private static void CheckAndRenameDamagedFiles()
@@ -32617,6 +32653,7 @@ public partial class MainViewModel :
         _audioTrack = null;
         ApplyFrontCenterAudio(); // off while loading - the new file may be stereo (#17233)
         ClearSubtitleEndPreview();
+        _mediaInfo = null;
         await vp.Open(videoFileName, startPositionSeconds, token);
         if (token.IsCancellationRequested)
         {
@@ -32709,8 +32746,11 @@ public partial class MainViewModel :
         _ = LoadWaveformAndSpectrogram(videoFileName);
         _ = Task.Run(() =>
         {
-            GetMediaInformation(videoFileName);
-            LoadAudioTrackMenuItems();
+            GetMediaInformation(videoFileName, token);
+            if (!token.IsCancellationRequested)
+            {
+                LoadAudioTrackMenuItems();
+            }
         });
     }
 
@@ -33181,12 +33221,37 @@ public partial class MainViewModel :
         StartWaveformExtraction(_videoFileName, trackNumber, peakWaveFileName, spectrogramFileName);
     }
 
-    private void GetMediaInformation(string videoFileName)
+    internal string GetVideoFileNameSuffix(string fileName)
     {
+        return fileName == _videoFileName && _mediaInfo is { } info
+            ? VideoPlayerControl.FormatVideoFileNameSuffix(info, Se.Settings.Video)
+            : string.Empty;
+    }
+
+    private void GetMediaInformation(string videoFileName, CancellationToken token)
+    {
+        FfmpegMediaInfo2 info;
         try
         {
-            _mediaInfo = FfmpegMediaInfo2.Parse(videoFileName);
-            var videoFrameRate = (double)(_mediaInfo?.FramesRate ?? 23.976m);
+            info = FfmpegMediaInfo2.Parse(videoFileName);
+        }
+        catch
+        {
+            // The open already cleared the previous file's metadata.
+            return;
+        }
+
+        // Publish the result on the UI thread, where opens and closes cancel their
+        // predecessors. The same path may have been reopened while FFmpeg ran.
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (token.IsCancellationRequested || videoFileName != _videoFileName)
+            {
+                return;
+            }
+
+            _mediaInfo = info;
+            var videoFrameRate = (double)info.FramesRate;
             if (videoFrameRate > 0)
             {
                 SetSelectedFrameRate(videoFrameRate);
@@ -33195,14 +33260,10 @@ public partial class MainViewModel :
                 _updateAudioVisualizer = true;
             }
 
-            // The resolution check touches the header, the grid rows and possibly shows a dialog:
-            // UI-thread work (this runs on a worker thread from VideoOpenFile).
-            Dispatcher.UIThread.Post(() => _ = SetAssaResolutionFromVideoAsync());
-        }
-        catch
-        {
-            _mediaInfo = null;
-        }
+            VideoPlayerControl?.RefreshVideoFileName();
+            _fullScreenVideoPlayerControl?.RefreshVideoFileName();
+            _ = SetAssaResolutionFromVideoAsync();
+        });
     }
 
     private void SetAssaResolution(bool checkSettings)
@@ -39124,9 +39185,9 @@ public partial class MainViewModel :
                 ShowStatus(string.Format(Se.Language.General.SavedChangesToX, _subtitleFileNameOriginal));
             }
         }
-        catch
+        catch (Exception ex)
         {
-            // Auto-save runs on a timer; never let a failure bubble up as an unhandled async-void exception.
+            LogSaveFailure(ex, "Unexpected exception during auto-save", isAutoSave: true);
         }
         finally
         {
