@@ -22,6 +22,7 @@ using Nikse.SubtitleEdit.Logic.Media;
 using Nikse.SubtitleEdit.Logic.VideoPlayers.LibMpvDynamic;
 using Nikse.SubtitleEdit.UiLogic.AudioToText;
 using Nikse.SubtitleEdit.UiLogic.Media;
+using ClipCheck = Nikse.SubtitleEdit.Features.Video.RemoveSwearWords.SwearWordVoiceCloner.ClipCheck;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
@@ -76,6 +77,11 @@ public partial class RemoveSwearWordsViewModel : ObservableObject, IDisposable
     [ObservableProperty] private double _progressValue;
     [ObservableProperty] private string _progressText = string.Empty;
     [ObservableProperty] private string _statusText;
+
+    [ObservableProperty] private bool _hasLoadedSubtitle;
+    [ObservableProperty] private bool _updateSubtitleText;
+    [ObservableProperty] private bool _hasSelectedWords;
+    public bool OkPressed { get; private set; }
 
     public Window? Window { get; set; }
     public VideoPlayerControl? VideoPlayer { get; set; }
@@ -132,8 +138,9 @@ public partial class RemoveSwearWordsViewModel : ObservableObject, IDisposable
         Enum.TryParse<SwearWordAction>(Se.Settings.Video.RemoveSwearWords.Action, out var action) ? action : SwearWordAction.Mute;
 
     /// <param name="audioStreamIndex">The ffmpeg stream index of the audio track in use, or -1 for the first one.</param>
-    public void Initialize(string videoFileName, int audioStreamIndex, AudioVisualizer? mainVisualizer)
+    public void Initialize(string videoFileName, int audioStreamIndex, AudioVisualizer? mainVisualizer, bool hasLoadedSubtitle = false)
     {
+        HasLoadedSubtitle = hasLoadedSubtitle;
         _videoFileName = videoFileName;
         _initialAudioStreamIndex = audioStreamIndex;
         var peaks = mainVisualizer?.WavePeaks is { IsPlaceholder: false } mainPeaks
@@ -505,7 +512,10 @@ public partial class RemoveSwearWordsViewModel : ObservableObject, IDisposable
                 textBefore.Length == 0 ? string.Empty : textBefore + " ",
                 said[word.Length..] + (textAfter.Length == 0 ? string.Empty : " " + textAfter),
                 hit.FirstIndex, hit.LastIndex, GetStart(hit.FirstIndex), words[hit.LastIndex].EndSeconds,
-                DefaultAction, replacement, OnItemChanged));
+                DefaultAction, replacement, OnItemChanged)
+            {
+                DetectedStartSeconds = words[hit.FirstIndex].StartSeconds,
+            });
         }
 
         _isUpdating = true;
@@ -554,6 +564,7 @@ public partial class RemoveSwearWordsViewModel : ObservableObject, IDisposable
         var selected = Items.Count(p => p.IsSelected);
         HasItems = Items.Count > 0;
         HasSelection = selected > 0;
+        HasSelectedWords = Items.Any(p => p.IsSelected && p.FirstWordIndex >= 0);
         SelectionText = HasItems ? string.Format(Se.Language.Video.RemoveSwearWords.XOfYSelected, selected, Items.Count) : string.Empty;
     }
 
@@ -859,25 +870,39 @@ public partial class RemoveSwearWordsViewModel : ObservableObject, IDisposable
         return new SwearWordAudioProcessor(_videoFileName, audioTrack, _engine.GetExecutable(),
             KeepBackground ? _engine.GetModelForCmdLine(SpeechIsolationModel.FileName) : null,
             (edit, reference, cancellationToken) => _voiceCloner.SpeakAsync(engine!, languageCode, edit, reference,
-                (clip, token) => HasSwearWordAsync(clip, languageCode, edit.SpokenText, token), cancellationToken));
+                (clip, token) => CheckClipAsync(clip, languageCode, edit.SpokenText, token), cancellationToken));
     }
 
-    /// <summary>True when a clip has a swear word that was not asked for.</summary>
-    private async Task<bool> HasSwearWordAsync(string clipFileName, string languageCode, string spokenText, CancellationToken cancellationToken)
+    private async Task<ClipCheck> CheckClipAsync(string clipFileName, string languageCode, string spokenText, CancellationToken cancellationToken)
     {
         var (engine, model, language) = PickTranscription(languageCode);
         if (!File.Exists(engine.GetModelForCmdLine(model.Name)))
         {
-            return false; // nothing to listen with - only words marked by hand
+            return ClipCheck.Accepted; // nothing to listen with - only words marked by hand
         }
 
         var audioFileName = clipFileName + ".16.wav";
-        await SwearWordAudioProcessor.ExtractForSpeechToTextAsync(clipFileName, 0, audioFileName, cancellationToken);
-        var heard = await MakeTranscriber(engine, model).TranscribeAsync(audioFileName, language, null, cancellationToken);
-        TryDelete(audioFileName);
+        List<SpeechToTextCheck.HeardWord> heard;
+        try
+        {
+            await SwearWordAudioProcessor.ExtractForSpeechToTextAsync(clipFileName, 0, audioFileName, cancellationToken);
+            // VAD can discard an entire single-word replacement.
+            var transcriber = new CrispAsrWordTranscriber(engine.GetExecutable(), engine.BackendName, engine.GetModelForCmdLine(model.Name), vadModel: null);
+            heard = await transcriber.TranscribeAsync(audioFileName, language, null, cancellationToken);
+        }
+        finally
+        {
+            TryDelete(audioFileName);
+        }
+
+        if (heard.Count == 0)
+        {
+            return ClipCheck.NoSpeech;
+        }
+
         var matcher = new SwearWordMatcher(SwearWordListFile.Load(Se.DictionariesFolder, languageCode), IncludeMildWords);
         var asked = spokenText.Split(' ').Select(p => new SpeechToTextCheck.HeardWord(p, 0, 0)).ToList();
-        return matcher.Find(heard).Count > matcher.Find(asked).Count;
+        return matcher.Find(heard).Count > matcher.Find(asked).Count ? ClipCheck.SwearWord : ClipCheck.Accepted;
     }
 
     private static CrispAsrWordTranscriber MakeTranscriber(CrispAsrEngineBase engine, WhisperModel model) =>
@@ -1020,6 +1045,18 @@ public partial class RemoveSwearWordsViewModel : ObservableObject, IDisposable
         settings.StartEarlierMilliseconds = StartEarlierMilliseconds;
         settings.VoiceEngine = SelectedVoiceEngine?.Name ?? settings.VoiceEngine; // none until they are loaded
         settings.SpeakWholeSentence = SpeakWholeSentence;
+    }
+
+    [RelayCommand]
+    private void Ok()
+    {
+        if (IsBusy || !HasLoadedSubtitle || !UpdateSubtitleText || !HasSelectedWords)
+        {
+            return;
+        }
+
+        OkPressed = true;
+        Window?.Close();
     }
 
     /// <summary>Stops what is running; closes the window when nothing is.</summary>

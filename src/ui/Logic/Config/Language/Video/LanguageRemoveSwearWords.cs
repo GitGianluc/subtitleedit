@@ -53,6 +53,8 @@ public class LanguageRemoveSwearWords
     public string FoundXInLanguageY { get; set; }
     public string NoWordListForX { get; set; }
     public string NoSpeechHeard { get; set; }
+    public string UpdateSubtitleTextHint { get; set; }
+    public string UpdateSubtitleText { get; set; }
     public string SaveVideoDotDotDot { get; set; }
     public string NothingSelected { get; set; }
     public string ReadingAudio { get; set; }
@@ -62,6 +64,7 @@ public class LanguageRemoveSwearWords
     public string MakingSpeech { get; set; }
     public string SavingVideo { get; set; }
     public string LanguageNotSupportedByEngineX { get; set; }
+    public string ClonedVoiceNoSpeechX { get; set; }
     public string ClonedVoiceStillSwearsX { get; set; }
     public string FailedX { get; set; }
     public string CannotOverwriteInput { get; set; }
@@ -120,6 +123,8 @@ public class LanguageRemoveSwearWords
         FoundXInLanguageY = "Found: {0} ({1})";
         NoWordListForX = "There is no swear word list for \"{0}\". Choose the spoken language, or add words to a list.";
         NoSpeechHeard = "No speech was heard in this audio track.";
+        UpdateSubtitleTextHint = "OK updates matching words in the open subtitle. Replace uses your text. Mute and Beep use ***. You can undo the changes.";
+        UpdateSubtitleText = "Update subtitle text on OK";
         SaveVideoDotDotDot = "Save video...";
         NothingSelected = "Select at least one word first.";
         ReadingAudio = "Reading audio...";
@@ -129,6 +134,7 @@ public class LanguageRemoveSwearWords
         MakingSpeech = "Making new speech...";
         SavingVideo = "Saving video...";
         LanguageNotSupportedByEngineX = "{0} cannot speak this language. Choose another voice engine.";
+        ClonedVoiceNoSpeechX = "No speech was detected in the replacement for \"{0}\". Try another engine, or mute or beep the word.";
         ClonedVoiceStillSwearsX = "The cloned voice kept saying a swear word instead of \"{0}\". Try another engine, or mute or beep the word.";
         FailedX = "Could not remove swear words: {0}";
         CannotOverwriteInput = "Choose another file name - the video being read cannot be overwritten.";

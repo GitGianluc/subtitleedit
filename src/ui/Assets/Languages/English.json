@@ -1,6 +1,6 @@
 ﻿{
   "title": "Subtitle Edit",
-  "version": "v5.6.0-beta6",
+  "version": "v5.6.0-beta7",
   "translatedBy": "",
   "cultureName": "en-US",
   "general": {
@@ -2390,6 +2390,7 @@
       "syncedFirstXY": "Synced first: {0} s at the start, {1} s at the end",
       "showSpeechOnly": "Show speech only",
       "showSpeechOnlyHint": "Draw the aligned waveform from the audio with music and sound effects removed; the original waveform stays as it is, for comparison. Available once the speech has been isolated - here, or with \"Show speech only\" in the main window's waveform.",
+      "alignSelected": "Align selected",
       "align": "Align",
       "aligned": "Aligned",
       "intro": "Pick an aligner and press \"Align\" to listen for every line in the audio and tighten its time codes.",
@@ -3597,6 +3598,8 @@
       "foundXInLanguageY": "Found: {0} ({1})",
       "noWordListForX": "There is no swear word list for \"{0}\". Choose the spoken language, or add words to a list.",
       "noSpeechHeard": "No speech was heard in this audio track.",
+      "updateSubtitleTextHint": "OK updates matching words in the open subtitle. Replace uses your text. Mute and Beep use ***. You can undo the changes.",
+      "updateSubtitleText": "Update subtitle text on OK",
       "saveVideoDotDotDot": "Save video...",
       "nothingSelected": "Select at least one word first.",
       "readingAudio": "Reading audio...",
@@ -3606,6 +3609,7 @@
       "makingSpeech": "Making new speech...",
       "savingVideo": "Saving video...",
       "languageNotSupportedByEngineX": "{0} cannot speak this language. Choose another voice engine.",
+      "clonedVoiceNoSpeechX": "No speech was detected in the replacement for \"{0}\". Try another engine, or mute or beep the word.",
       "clonedVoiceStillSwearsX": "The cloned voice kept saying a swear word instead of \"{0}\". Try another engine, or mute or beep the word.",
       "failedX": "Could not remove swear words: {0}",
       "cannotOverwriteInput": "Choose another file name - the video being read cannot be overwritten.",
